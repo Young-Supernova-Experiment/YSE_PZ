@@ -27,7 +27,10 @@ class Command(BaseCommand):
                                  'space-separated; the cases go to stderr.')
 
     def handle(self, *args, **opts):
-        lines = list(report.read(opts['report']))
+        lines, repeated = report.latest(report.read(opts['report']))
+        if repeated:
+            self.stderr.write('%d older lines for entries seen again were ignored: this report holds more than one '
+                              'run (import_osc appends to --report)' % repeated)
         if opts['pilot'] is not None:
             names = list(opts['pilot'])
             for kind, name in report.pilot_candidates(lines, skip=names):

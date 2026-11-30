@@ -35,6 +35,19 @@ def read(path: str) -> Iterator[dict]:
                     yield {'entry': 'line %d' % number, 'stage': 'report', 'error': 'unreadable report line'}
 
 
+def latest(lines: Iterable[dict]) -> tuple:
+    """Keep only the last line for each entry (or failed file), since reports are appended to.
+
+    Returns ``(lines, repeated)``: the lines in file order and how many older lines were dropped.
+    """
+    last = {}
+    for number, line in enumerate(lines):
+        key = (line.get('entry'), line.get('origin') if 'counts' not in line else None)
+        last[key] = (number, line)
+    kept = sorted(last.values(), key=lambda pair: pair[0])
+    return [line for _, line in kept], (kept[-1][0] + 1 - len(kept)) if kept else 0
+
+
 def warning_kind(text: str) -> str:
     """``spectrum 3 (x.flm): 2 non-numeric pixels dropped`` -> ``non-numeric pixels dropped``."""
     text = _SPECTRUM_PREFIX.sub('', text)
