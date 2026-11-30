@@ -337,7 +337,7 @@ them in by hand where they matter.
 **2.4 Read-only dry run**, one repository at a time, in the background (likely a few hours):
 
 ```bash
-nohup sh -c 'for r in $OSC_REPOS; do $PY manage.py import_osc $OSC_DIR/$r --quiet --report $REPORTS/dry-run-$r.jsonl > $REPORTS/dry-run-$r.log 2>&1; done' > /dev/null 2>&1 &
+nohup sh -c 'for r in $OSC_REPOS; do rm -f $REPORTS/dry-run-$r.jsonl; $PY manage.py import_osc $OSC_DIR/$r --quiet --report $REPORTS/dry-run-$r.jsonl > $REPORTS/dry-run-$r.log 2>&1; done' > /dev/null 2>&1 &
 ```
 
 When `pgrep -fa import_osc` prints nothing:
@@ -349,12 +349,21 @@ tail -qn1 $REPORTS/dry-run-sne-*.log
 **Expected:** six lines `Dry run: N entries, 0 written (0 new transients), F failed, X excluded, ... s`; the N
 add up to 55,482.
 
+`--report` appends, so the command removes each old report first. To redo one repository:
+
+```bash
+R=sne-2010-2014; rm -f $REPORTS/dry-run-$R.jsonl; nohup $PY manage.py import_osc $OSC_DIR/$R --quiet --report $REPORTS/dry-run-$R.jsonl > $REPORTS/dry-run-$R.log 2>&1 &
+```
+
 **2.5 Summary for Ryan:**
 
 ```bash
 cat $REPORTS/dry-run-sne-*.jsonl > $REPORTS/dry-run.jsonl
 $PY manage.py osc_report_summary $REPORTS/dry-run.jsonl --review-dir $REPORTS/dry-run-review --sample 100 > $REPORTS/dry-run-summary.txt
 ```
+
+**Expected:** `entries: 55482` (excluded entries included) and no line saying older lines were ignored;
+otherwise a report holds two runs, possibly from different databases: redo those repositories.
 
 **Send Ryan** `dry-run-summary.txt` and the four CSV files in `dry-run-review/`
 (`sample_matches.csv`, `review_duplicates.csv`, `host_discrepancies.csv`, `failures.csv`). They hold

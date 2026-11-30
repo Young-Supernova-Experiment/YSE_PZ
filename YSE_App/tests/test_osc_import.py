@@ -806,6 +806,27 @@ class ReportSummaryTests(SimpleTestCase):
         self.assertEqual(summary['actions'], {'excluded': 1, 'failed': 1})
         self.assertEqual(summary['failures_by_stage'], {'preview': 1})
 
+    def test_latest_keeps_last_line_per_entry(self):
+        lines = [{'entry': 'A', 'counts': {}, 'preview': {'action': 'create A'}},
+                 {'entry': 'B', 'origin': 'x/B.json', 'stage': 'parse', 'error': 'bad'},
+                 {'entry': 'A', 'counts': {}, 'preview': {'action': 'add data to A (matched by name A)'}},
+                 {'entry': 'C', 'counts': {}}]
+        kept, repeated = report.latest(lines)
+        self.assertEqual(repeated, 1)
+        self.assertEqual([line['entry'] for line in kept], ['B', 'A', 'C'])
+        self.assertEqual(kept[1]['preview']['action'], 'add data to A (matched by name A)')
+
+    def test_command_reports_repeated_runs(self):
+        path = self._report()
+        with open(path) as handle:
+            text = handle.read()
+        with open(path, 'a') as handle:
+            handle.write(text)
+        out, err = StringIO(), StringIO()
+        call_command('osc_report_summary', path, stdout=out, stderr=err)
+        self.assertIn('entries: 1', out.getvalue())
+        self.assertIn('2 older lines', err.getvalue())
+
     def test_pilot_candidates(self):
         def line(name, action, **preview):
             return {'entry': name, 'counts': {}, 'preview': dict(preview, action=action)}
