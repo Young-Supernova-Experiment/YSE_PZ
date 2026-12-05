@@ -213,10 +213,32 @@ class ViewerRows:
             self._sql[method] = _compile(getattr(self, method)())
         return self._sql[method]
 
+    def _keyed_rule(self, rule: RowRule) -> RowRule:
+        """``rule``, with photometry points keyed by their header when that is the same set.
+
+        Without per-point rules a point is visible exactly when its header is
+        (``visible_photometry_ids_q``), so ``photometry_id IN (<visible headers>)``
+        selects the same rows as ``id IN (SELECT id FROM <points> WHERE
+        photometry_id IN (<visible headers>))``. The first lets MySQL apply the
+        query's own filters (``obs_date``) through the point table's indexes; the
+        second joins the multi-million-row point table to itself, which ran past
+        the scoped time cap and was where MySQL 8.0.25 crashed (#1063).
+        """
+        from YSE_App.models import TransientPhotData
+        from YSE_App.services.visibility import photometry_points_visible_q, user_sees_everything
+
+        if (rule.table == TransientPhotData._meta.db_table and rule.key == 'id'
+                and rule.visible == 'visible_transient_points'
+                and not user_sees_everything(self.user)
+                and photometry_points_visible_q(self.user) is None):
+            return rule._replace(key='photometry_id', visible='visible_transient_photometry')
+        return rule
+
     def table_sql(self, rule: RowRule) -> str:
         """``SELECT`` of ``rule.table`` limited to this viewer's rows, with the same column names."""
         from django.db import connection
 
+        rule = self._keyed_rule(rule)
         qn = connection.ops.quote_name
         base = '`__yse_b`'
         if rule.columns is None:
