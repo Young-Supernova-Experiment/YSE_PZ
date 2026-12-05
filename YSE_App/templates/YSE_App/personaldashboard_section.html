@@ -3,6 +3,8 @@
 <div class="box-body">
   {% if transient_cat %}
   {% render_table transient_cat.0 %}
+  {% elif section_failed %}
+  <p class="text-danger pdash-section-failed">This query could not be run just now. Reload the page to try again; if it keeps failing, open it in SQL Explorer to check it.</p>
   {% else %}
   <p class="text-muted pdash-section-unsupported">This saved query cannot be shown on the dashboard: {{ unsupported_reason }}. It must be a single SELECT (comments and a WITH clause are fine) that reads YSE_App_transient and returns the name column.</p>
   {% endif %}

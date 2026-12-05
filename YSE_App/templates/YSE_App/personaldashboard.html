@@ -113,7 +113,9 @@
     <div class="box-body">
       {% if transient_cat.0 %}
       {% render_table transient_cat.0 %}
-      {% elif personal_dashboard_defer %}
+      {% elif not personal_dashboard_defer %}
+      <p class="text-danger pdash-section-failed">This query could not be run just now. Reload the page to try again; if it keeps failing, open it in SQL Explorer to check it.</p>
+      {% else %}
       <div class="pdash-section-loading" id="pdash-section-{{ transient_cat.4 }}"
            data-url="{% url 'personaldashboard_section' transient_cat.4 %}">
         <p><i class="fa fa-spinner fa-spin"></i> Loading section…</p>
@@ -186,18 +188,39 @@ $(document).ready(function() {
     return url;
   }
 
-  $('.pdash-section-loading').each(function() {
-    var $slot = $(this);
+  // A failed request (e.g. a 500 while the database restarts) is retried once
+  // after a short wait; after that the slot offers a "Try again" link.
+  var RETRY_DELAY_MS = 3000;
+
+  function showFailure($slot) {
+    var $msg = $('<p class="text-danger pdash-section-error">Failed to load this section. </p>');
+    $('<a href="#" class="pdash-section-retry">Try again</a>').on('click', function(event) {
+      event.preventDefault();
+      $slot.html('<p><i class="fa fa-spinner fa-spin"></i> Loading section…</p>');
+      loadSection($slot, 0);
+    }).appendTo($msg);
+    $slot.empty().append($msg);
+  }
+
+  function loadSection($slot, retriesLeft) {
     $.get(sectionUrl($slot), function(html) {
       if (!html || !$.trim(html)) {
         // An empty body (e.g. a 204) would otherwise remove the placeholder silently.
-        $slot.html('<p class="text-danger">Failed to load this section.</p>');
+        showFailure($slot);
         return;
       }
       $slot.replaceWith(html);
     }).fail(function() {
-      $slot.html('<p class="text-danger">Failed to load this section.</p>');
+      if (retriesLeft > 0) {
+        setTimeout(function() { loadSection($slot, retriesLeft - 1); }, RETRY_DELAY_MS);
+      } else {
+        showFailure($slot);
+      }
     });
+  }
+
+  $('.pdash-section-loading').each(function() {
+    loadSection($(this), 1);
   });
 });
 {% if anchor %}
