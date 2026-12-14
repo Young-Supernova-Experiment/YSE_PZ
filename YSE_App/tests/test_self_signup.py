@@ -18,7 +18,7 @@ from django.contrib.auth.models import Group, User
 from django.core import mail, signing
 from django.core.cache import cache
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import resolve, reverse
 from django.utils import timezone
 
@@ -211,6 +211,22 @@ class EmailVerificationTests(CacheClearMixin, TestCase):
         self.user = User.objects.get(username="ss_newcomer")
         self.path = _link_from_outbox().split("://", 1)[1]
         self.path = self.path[self.path.index("/"):]
+
+    def test_https_confirmation_preserves_same_origin_referrer_and_requires_csrf(self):
+        browser = Client(enforce_csrf_checks=True)
+        page = browser.get(self.path, secure=True)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page["Referrer-Policy"], "same-origin")
+        self.assertIn("no-store", page["Cache-Control"])
+        referrer = "https://testserver" + self.path
+        self.assertEqual(browser.post(self.path, secure=True, HTTP_REFERER=referrer).status_code, 403)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "")
+        response = browser.post(self.path, {"csrfmiddlewaretoken": page.context["csrf_token"]},
+                                secure=True, HTTP_REFERER=referrer)
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "newcomer@example.com")
 
     def test_get_shows_confirm_and_post_stores_the_address(self):
         self.client.logout()  # works signed out (another browser)

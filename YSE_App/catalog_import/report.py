@@ -35,6 +35,19 @@ def read(path: str) -> Iterator[dict]:
                     yield {'entry': 'line %d' % number, 'stage': 'report', 'error': 'unreadable report line'}
 
 
+def latest(lines: Iterable[dict]) -> tuple:
+    """Keep only the last line for each entry (or failed file), since reports are appended to.
+
+    Returns ``(lines, repeated)``: the lines in file order and how many older lines were dropped.
+    """
+    last = {}
+    for number, line in enumerate(lines):
+        key = (line.get('entry'), line.get('origin') if 'counts' not in line else None)
+        last[key] = (number, line)
+    kept = sorted(last.values(), key=lambda pair: pair[0])
+    return [line for _, line in kept], (kept[-1][0] + 1 - len(kept)) if kept else 0
+
+
 def warning_kind(text: str) -> str:
     """``spectrum 3 (x.flm): 2 non-numeric pixels dropped`` -> ``non-numeric pixels dropped``."""
     text = _SPECTRUM_PREFIX.sub('', text)
@@ -43,6 +56,10 @@ def warning_kind(text: str) -> str:
 
 
 def _action(line: dict) -> str:
+    if line.get('excluded'):
+        return 'excluded'
+    if line.get('error'):
+        return 'failed'
     if 'result' in line:
         return 'created' if line['result'].get('created') else 'added data'
     action = (line.get('preview') or {}).get('action', '')
@@ -65,7 +82,7 @@ def summarise(lines: Iterable[dict]) -> dict:
             continue
         out['entries'] += 1
         if line.get('error'):
-            out['failures_by_stage']['ingest'] += 1
+            out['failures_by_stage'][line.get('stage', 'ingest')] += 1
         out['actions'][_action(line)] += 1
         c = line['counts']
         for key in ('sources', 'quantities', 'photometry_sets', 'photometry_points', 'spectra', 'spectrum_pixels'):
@@ -105,6 +122,47 @@ def format_summary(summary: dict, top: int = 25) -> str:
     lines += block('warnings', summary['warnings'], top)
     lines += block('instrument strings resolving to Unknown (entries)', summary['unknown_instruments'], top)
     return '\n'.join(lines)
+
+
+PILOT_KINDS = (
+    ('no position', lambda name, p: p.get('action', '').startswith('skip: no match and no position')),
+    ('no IAU name, matched by alternate name',
+     lambda name, p: not re.match(r'^(SN|AT) ?[0-9]{4}', name) and 'matched by alternate name' in p.get('action', '')),
+    ('superseded_existing', lambda name, p: _decided(p, matching.SUPERSEDED_EXISTING)),
+    ('review', lambda name, p: _decided(p, matching.REVIEW)),
+    ('kept_existing', lambda name, p: _decided(p, matching.KEPT_EXISTING)),
+    ('host nearer than 20 Mpc', lambda name, p: _host_distance(p) is not None and _host_distance(p) < 20),
+    ('host farther than 20 Mpc', lambda name, p: _host_distance(p) is not None and _host_distance(p) >= 20),
+)
+
+
+def _decided(preview: dict, decision: str) -> int:
+    return (preview.get('photometry') or {}).get(decision, 0) + (preview.get('spectra') or {}).get(decision, 0)
+
+
+def _host_distance(preview: dict):
+    host = preview.get('host')
+    distance = host.get('distance_mpc') if isinstance(host, dict) else None
+    return distance if isinstance(distance, (int, float)) else None
+
+
+def pilot_candidates(lines: Iterable[dict], skip: Iterable[str] = ()) -> List[tuple]:
+    """One dry-run entry for each pilot case of step 3 that a hand-picked name does not cover.
+
+    Returns ``(kind, entry)`` pairs, with ``entry`` None when the report has no such entry.
+    """
+    used = set(skip)
+    picked = {}
+    for line in lines:
+        preview, name = line.get('preview'), line.get('entry') or ''
+        if not isinstance(preview, dict) or line.get('error') or name in used:
+            continue
+        for kind, test in PILOT_KINDS:
+            if kind not in picked and test(name, preview):
+                picked[kind] = name
+                used.add(name)
+                break
+    return [(kind, picked.get(kind)) for kind, _ in PILOT_KINDS]
 
 
 def write_review_files(lines: List[dict], out_dir: str, *, sample: int = 50, seed: int = 1) -> Dict[str, int]:

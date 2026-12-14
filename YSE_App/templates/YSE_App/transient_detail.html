@@ -36,6 +36,10 @@
         <small><a href="{% url 'index' %}">Back</a></small>
         <button type="button" class="btn btn-xs btn-outline-secondary yse-copy-btn" data-copy-label="Copy link" data-copy-path="{% url 'transient_detail' transient.slug %}" aria-label="Copy a link to {{ transient.name }}" title="Copy a link to this transient">Copy link</button>
         <button type="button" class="btn btn-xs btn-outline-secondary yse-copy-btn" data-copy-label="Copy coordinates" data-copy-text="{{ transient.CoordString.0 }} {{ transient.CoordString.1 }} ({{ transient.RADecimalString }} {{ transient.DecDecimalString }} deg)" aria-label="Copy the coordinates of {{ transient.name }}" title="Copy R.A./Dec in sexagesimal and degrees">Copy coordinates</button>
+        {% if user.is_staff or perms.YSE_App.change_transient %}
+        <button type="submit" form="yse-tns-refresh" class="btn btn-xs btn-outline-primary" id="yse-tns-button"
+                title="Check TNS for new photometry, spectra, classification and redshift">Refresh from TNS</button>
+        {% endif %}
         <span class="sr-only" role="status" aria-live="polite" id="yse-copy-status"></span>
         <script>
         (function() {
@@ -74,6 +78,24 @@
         <div class="col-12">
             {% if transient_detail_defer %}
             <input type="hidden" id="transient_pk" value="{{ transient.id }}"/>
+            {% endif %}
+            {% if user.is_staff or perms.YSE_App.change_transient %}
+            <form method="post" id="yse-tns-refresh" action="{% url 'refresh_tns' transient.id %}">
+                {% csrf_token %}
+            </form>
+            <script>
+            (function () {
+                var button = document.getElementById('yse-tns-button');
+                document.getElementById('yse-tns-refresh').addEventListener('submit', function () {
+                    button.disabled = true;
+                    button.textContent = 'Checking TNS…';
+                });
+                window.addEventListener('pageshow', function () {
+                    button.disabled = false;
+                    button.textContent = 'Refresh from TNS';
+                });
+            })();
+            </script>
             {% endif %}
             {% if messages %}
             <div class="yse-detail-messages">

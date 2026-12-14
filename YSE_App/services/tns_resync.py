@@ -276,8 +276,11 @@ def _photometry_upload(jd: dict) -> Optional[dict]:
     """The TNS cron's photometry upload document for ``jd`` (TNS header, Public, reference), or None."""
     if not jd.get("photometry"):
         return None
+    # #1075: web workers should not initialize the cron's optional archival clients.
+    from YSE_App.common.tns_photometry import parse_photometry
+
     try:
-        phot, *_rest = _legacy_proc().getTNSPhotometry(jd)
+        phot, *_rest = parse_photometry(jd)
     except (ValueError, KeyError, TypeError, IndexError) as exc:  # e.g. no magnitude at all
         log.info("TNS re-sync: %s photometry not usable: %s", jd.get("objname"), exc)
         return None
@@ -607,6 +610,27 @@ def _record(transient: Optional[Transient], result: ResyncResult, user: User, *,
     run.modified_by = user
     run.save()
     return run
+
+
+def refresh_from_detail(transient: Transient) -> Optional[ResyncResult]:
+    """Serialize manual refreshes across web workers without a transaction during HTTP."""
+    from django.db import connection
+
+    # Use the cron actor and its normal ingest checks. Never import a different object.
+    def refresh():
+        return resync_object(transient, dry_run=False, spectra=True, import_missing=False)
+
+    if connection.vendor != "mysql":
+        return refresh()
+    key = "yse:tns:%s:%s" % (connection.settings_dict["NAME"], transient.pk)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT GET_LOCK(%s, 0)", [key])
+        if cursor.fetchone()[0] != 1:
+            return None
+        try:
+            return refresh()
+        finally:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", [key])
 
 
 def resync_object(transient_or_name: TransientOrName, *, dry_run: bool = True, client=None,

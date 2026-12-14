@@ -202,6 +202,28 @@ class SameAnswerAsTheApplicationTests(_Fixture):
         self.assertEqual(scalar("SELECT COUNT(*) FROM YSE_App_transientphotometry WHERE id = %d" % header.pk,
                                 member), 1)
 
+    def test_points_are_keyed_by_their_header_without_per_point_rules(self):
+        # #1063: no self-join of the point table, so MySQL can use the query's own filters.
+        from YSE_App.services.explorer_scope_rows import ViewerRows, row_rules
+
+        rule = row_rules()[TransientPhotData._meta.db_table.lower()]
+        for user in (self.member, self.outsider):
+            with self.subTest(user=user.username):
+                sql = ViewerRows(user).table_sql(rule)
+                self.assertIn('`__yse_b`.`photometry_id` IN (', sql)
+                self.assertEqual(sql.lower().count('yse_app_transientphotdata'), 1)
+
+    @override_settings(DATA_ACCESS_GRANTS_ENABLED=True)
+    def test_per_point_rules_keep_the_exact_points(self):
+        from YSE_App.services.explorer_scope_rows import ViewerRows, row_rules
+
+        point = TransientPhotData.objects.filter(photometry__transient=self.mixed).first()
+        DataAccessRule.objects.create(transient_phot_data=point, grantee_user=self.member, effect='deny',
+                                      granted_as='pi')
+        member = type(self.member).objects.get(pk=self.member.pk)
+        sql = ViewerRows(member).table_sql(row_rules()[TransientPhotData._meta.db_table.lower()])
+        self.assertIn('`__yse_b`.`id` IN (', sql)
+
     def test_service_reader_is_not_rewritten(self):
         sql = "SELECT COUNT(*) " + PHOT_FROM
         plan = rewrite(sql, self.owner)

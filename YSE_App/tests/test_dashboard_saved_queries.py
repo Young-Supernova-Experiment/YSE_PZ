@@ -138,6 +138,35 @@ class PersonalDashboardSectionGuardTests(TestCase):
         self.assertIn(b"pdash-section-unsupported", response.content)
         self.assertIn(b"must start with SELECT", response.content)
 
+    def test_query_that_raises_says_it_failed_instead_of_an_empty_table(self):
+        from django.db import OperationalError
+
+        q = make_query(self.user, "Breaks", "SELECT name FROM YSE_App_transient")
+        uq = UserQuery.objects.create(user=self.user, query=q, **audit_fields(self.user))
+        err = OperationalError(2003, "Can't connect to MySQL server on '127.0.0.1:3306' (111)")
+        with mock.patch.object(views_module, "run_explorer_query_cached", side_effect=err), \
+                self.assertLogs(views_module.logger, level="ERROR"):
+            response = self.client.get(reverse("personaldashboard_section", kwargs={"user_query_id": uq.id}))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"pdash-section-failed", response.content)
+        self.assertNotIn(b"<table", response.content)
+
+    def test_synchronous_dashboard_says_a_query_failed(self):
+        q = make_query(self.user, "Breaks", "SELECT name FROM YSE_App_transient")
+        UserQuery.objects.create(user=self.user, query=q, **audit_fields(self.user))
+        with mock.patch.dict(os.environ, {"YSE_PERSONAL_DASHBOARD_DEFER": "0"}), \
+                mock.patch.object(views_module, "run_explorer_query_cached", side_effect=RuntimeError("boom")), \
+                self.assertLogs(views_module.logger, level="ERROR"):
+            response = self.client.get(reverse("personaldashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Breaks [QUERY FAILED]", response.content)
+        self.assertIn(b"pdash-section-failed", response.content)
+
+    def test_section_javascript_retries_once_then_offers_try_again(self):
+        response = self.client.get(reverse("personaldashboard"))
+        self.assertIn(b"loadSection($(this), 1)", response.content)
+        self.assertIn(b"pdash-section-retry", response.content)
+
     def test_section_javascript_treats_an_empty_body_as_failure(self):
         response = self.client.get(reverse("personaldashboard"))
         self.assertEqual(response.status_code, 200)

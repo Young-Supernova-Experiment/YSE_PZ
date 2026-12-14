@@ -48,6 +48,8 @@ jobs:
           echo "Deploying branch=$BRANCH"
 
       - name: Deploy Application
+        env:
+          DEPLOY_BRANCH: ${{ steps.target.outputs.branch }}
         run: |
           cd "${{ steps.target.outputs.dir }}"
           # A person may have run git in this checkout by hand, leaving it owned
@@ -57,8 +59,14 @@ jobs:
           git config --global --add safe.directory "$PWD"
           PYTHON="${{ steps.target.outputs.python }}"
 
+          # Keep this check inline. The checkout can still contain the previous release.
+          active_ref=$(git symbolic-ref --quiet HEAD || true)
+          if [ "$active_ref" != "refs/heads/$DEPLOY_BRANCH" ]; then
+            echo "::error::Expected $DEPLOY_BRANCH in $PWD, found ${active_ref:-detached HEAD}. See docs/ziggy-runbook.md (Deployment branch recovery)."
+            exit 1
+          fi
           git fetch origin
-          git reset --hard "origin/${{ steps.target.outputs.branch }}"
+          git reset --hard "origin/$DEPLOY_BRANCH"
 
           if [ "${{ steps.target.outputs.install_deps }}" = "true" ]; then
             "$PYTHON" -m pip install wheel

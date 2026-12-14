@@ -16,7 +16,7 @@ from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase
 
 from YSE_App.catalog_import import guard, instruments, matching, osc, osc_fetch, osc_tns, report, tns_public
-from YSE_App.catalog_import.osc_writer import EntryNotImported, Writer, preview_entry
+from YSE_App.catalog_import.osc_writer import EntryNotImported, Writer, lookup_names, preview_entry
 from YSE_App.common import spectrum_arrays
 from YSE_App.common.collaboration_groups import PUBLIC_COLLABORATION_GROUP_NAME
 from YSE_App.common.quality_mask import PhotFlag, SpecFlag
@@ -240,6 +240,23 @@ class OSCParserTests(SimpleTestCase):
         self.assertLessEqual(set(osc.SOURCE_FIELDS), names(CatalogSource))
 
 
+class ExclusionAndNameTests(SimpleTestCase):
+    """2026-11-26: test entries are skipped; names a latin1 column cannot hold are not queried."""
+
+    def test_excluded_entries(self):
+        for name in ('test_25_20171001', 'test20170930', 'test_Sladjana1_20171002', 'TEST_nikola_20171001',
+                     'mbr144.26.1005', 'mbr145.32.271'):
+            with self.subTest(name=name):
+                self.assertIsNotNone(osc.excluded(name))
+        for name in ('SN2011fe', 'PTF11kly', 'ASASSN-14lp', 'LSQ12test', 'mbr144'):
+            with self.subTest(name=name):
+                self.assertIsNone(osc.excluded(name))
+
+    def test_lookup_names(self):
+        self.assertEqual(lookup_names(['SN2010ab', 'SN 2010\u2013ab', 'caf\u00e9', '\u03b1 Cen']),
+                         ['SN2010ab', 'caf\u00e9'])
+
+
 class MatchingTests(SimpleTestCase):
 
     def test_bands(self):
@@ -328,6 +345,12 @@ class InstrumentRulesTests(SimpleTestCase):
             ('kait4', ''): ('KAIT', 'KAIT4'), ('P48', ''): ('P48', 'P48'), ('p48', ''): ('P48', 'P48'),
             ('PTF48', ''): ('P48', 'PTF'), ('PAIRITEL', ''): ('PAIRITEL', '2MASS'),
             ('nickel2', ''): ('Nickel', 'Nickel2'), ('Hubble', 'ACS'): ('HST', 'ACS'),
+            # 2026-11-25: CfA, FLWO, MDM and Mt. Laguna strings
+            ('CfA3_KEP', ''): ('1.2-m FLWO', 'KeplerCam'), ('', 'CfA3_KEP'): ('1.2-m FLWO', 'KeplerCam'),
+            ('CfA4_KEP1', ''): ('1.2-m FLWO', 'KeplerCam1'), ('CfA3_MINI', ''): ('1.2-m FLWO', 'Minicam'),
+            ('CfA3_4SH', ''): ('1.2-m FLWO', '4Shooter'), ('FLWO', 'KeplerCam'): ('1.2-m FLWO', 'KeplerCam'),
+            ('MDM 1.3m+2.4m+SITe', ''): ('MDM 1.3m+2.4m', 'SITe'),
+            ('Mt. Laguna 1m+Loral', ''): ('Mt. Laguna 1m', 'Loral'),
         }
         for (tel, inst), target in expected.items():
             with self.subTest(telescope=tel, instrument=inst):
@@ -675,6 +698,19 @@ class ImportOSCCommandTests(TestCase):
         self.assertFalse(CatalogEntry.objects.exists())
         self.assertFalse(CatalogImportAttempt.objects.exists())
 
+    def test_dry_run_skips_excluded_entries_and_odd_names(self):
+        with open(os.path.join(self.tmp.name, 'test_5_20171001.json'), 'w') as handle:
+            json.dump({'test_5_20171001': entry(name='test_5_20171001')}, handle)
+        with open(os.path.join(self.tmp.name, 'SN2099yy.json'), 'w') as handle:
+            json.dump({'SN2099yy': entry(name='SN2099yy', alias=[{'value': 'SN2099yy', 'source': '1'},
+                                                                 {'value': 'PSN J10\u2013x', 'source': '1'}])}, handle)
+        out, err = StringIO(), StringIO()
+        call_command('import_osc', self.tmp.name, '--quiet', stdout=out, stderr=err)
+        self.assertIn('test_5_20171001: skip: excluded', out.getvalue())
+        self.assertIn('SN2099yy: would create', out.getvalue())
+        self.assertIn('Dry run: 3 entries, 0 written (0 new transients), 0 failed, 1 excluded', out.getvalue())
+        self.assertEqual(err.getvalue(), '')
+
     def test_apply_records_attempts_and_retries_failures(self):
         broken = os.path.join(self.tmp.name, 'SN2099yy.json')
         with open(broken, 'w') as handle:
@@ -762,6 +798,62 @@ class ReportSummaryTests(SimpleTestCase):
         counts = report.write_review_files(lines, out_dir)
         self.assertEqual(counts, {'review_duplicates.csv': 1, 'host_discrepancies.csv': 1, 'failures.csv': 1,
                                   'sample_matches.csv': 1})
+
+    def test_excluded_and_preview_failures(self):
+        lines = [{'entry': 'test_1', 'excluded': '^test', 'counts': {}},
+                 {'entry': NAME, 'counts': {}, 'warnings': [], 'error': 'OperationalError()', 'stage': 'preview'}]
+        summary = report.summarise(lines)
+        self.assertEqual(summary['actions'], {'excluded': 1, 'failed': 1})
+        self.assertEqual(summary['failures_by_stage'], {'preview': 1})
+
+    def test_latest_keeps_last_line_per_entry(self):
+        lines = [{'entry': 'A', 'counts': {}, 'preview': {'action': 'create A'}},
+                 {'entry': 'B', 'origin': 'x/B.json', 'stage': 'parse', 'error': 'bad'},
+                 {'entry': 'A', 'counts': {}, 'preview': {'action': 'add data to A (matched by name A)'}},
+                 {'entry': 'C', 'counts': {}}]
+        kept, repeated = report.latest(lines)
+        self.assertEqual(repeated, 1)
+        self.assertEqual([line['entry'] for line in kept], ['B', 'A', 'C'])
+        self.assertEqual(kept[1]['preview']['action'], 'add data to A (matched by name A)')
+
+    def test_command_reports_repeated_runs(self):
+        path = self._report()
+        with open(path) as handle:
+            text = handle.read()
+        with open(path, 'a') as handle:
+            handle.write(text)
+        out, err = StringIO(), StringIO()
+        call_command('osc_report_summary', path, stdout=out, stderr=err)
+        self.assertIn('entries: 1', out.getvalue())
+        self.assertIn('2 older lines', err.getvalue())
+
+    def test_pilot_candidates(self):
+        def line(name, action, **preview):
+            return {'entry': name, 'counts': {}, 'preview': dict(preview, action=action)}
+        lines = [
+            line('SN2011fe', 'add data to 2011fe (matched by name 2011fe)', photometry={'superseded_existing': 2}),
+            line('SN2001aa', 'skip: no match and no position'),
+            line('SN2002bb', 'add data to 2002bb (matched by name 2002bb)', photometry={'superseded_existing': 1}),
+            line('PS1-13abc', 'add data to 2013xyz (matched by alternate name PS1-13abc)'),
+            line('SN2003cc', 'create SN2003cc', host={'status': 'discrepant', 'distance_mpc': 12.5}),
+            line('SN2004dd', 'create SN2004dd', host={'status': 'consistent', 'distance_mpc': 80.0}),
+            {'entry': 'SN2005ee', 'counts': {}, 'error': 'boom', 'stage': 'preview',
+             'preview': {'action': 'skip: no match and no position'}},
+        ]
+        picked = dict(report.pilot_candidates(lines, skip=['SN2011fe']))
+        self.assertEqual(picked['no position'], 'SN2001aa')
+        self.assertEqual(picked['no IAU name, matched by alternate name'], 'PS1-13abc')
+        self.assertEqual(picked['superseded_existing'], 'SN2002bb')
+        self.assertIsNone(picked['review'])
+        self.assertEqual(picked['host nearer than 20 Mpc'], 'SN2003cc')
+        self.assertEqual(picked['host farther than 20 Mpc'], 'SN2004dd')
+
+    def test_command_pilot(self):
+        out, err = StringIO(), StringIO()
+        call_command('osc_report_summary', self._report(), '--pilot', 'SN2011fe', 'SN1987A', stdout=out, stderr=err)
+        self.assertEqual(out.getvalue().strip(), 'SN2011fe SN1987A %s' % NAME)
+        self.assertIn('superseded_existing', err.getvalue())
+        self.assertIn('(none in this report)', err.getvalue())
 
     def test_command(self):
         out = StringIO()

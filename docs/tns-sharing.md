@@ -171,3 +171,29 @@ from the submission) before switching `testing` off. The job queue must be runni
   switched off. The two crons are off until `[sharing]` enables them.
 - Tests: `YSE_App/tests/test_sharing_services.py` (48; payload builders, client, queue end to end with
   mocked TNS replies, retry, views, API, retrieval, rules, crons, command).
+
+## Refresh one transient from TNS
+
+On the detail page, choose **Refresh from TNS** beside **Copy coordinates**.
+Staff and users with the Django change permission for transients can use it.
+The button reads from TNS. It never submits a report.
+
+The page checks the object's name and alternate names for a TNS designation.
+It waits for the response and any new spectra, then reloads with a summary.
+If some spectra could not be imported, try again later. A repeat refresh skips
+observations already present. Only one manual refresh per object runs at a
+time on MySQL.
+
+This uses the scheduled resync service account, observation access rules,
+classification and redshift precedence. A locally chosen classification
+that differs from the previous TNS class is preserved. The button cannot
+create a missing transient or change the scheduled import.
+
+TNS requests and spectrum downloads use HTTPS. The client upgrades known
+legacy TNS HTTP links before making a request. It refuses unrecognized HTTP
+addresses and redirects. Configure the final HTTPS endpoint directly.
+
+A refresh message appears once after the POST. Reloading the page clears
+the message without repeating the import. For a server access warning,
+check the application error log for the exception type and the operations
+leading to it. No data values are needed to identify the failing operation.

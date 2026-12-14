@@ -420,6 +420,17 @@ def _personaldashboard_failed_row(q, title):
     return (Transient.objects.none(), title, '', None, q.id, 0, '')
 
 
+def _personaldashboard_row_failed(row):
+    """True for a :func:`_personaldashboard_failed_row` (no table was built).
+
+    Its empty queryset is not a Table, so the section must say the query failed
+    instead of handing it to ``render_table``, which drew a header-only table.
+    """
+    from django_tables2 import Table
+
+    return row is not None and not isinstance(row[0], Table)
+
+
 def _personaldashboard_sql_query_prefix(query_title):
     """django-tables2 uses prefix + page_field; trailing '-' yields {title}-page params."""
     return query_title.replace(' ', '') + '-'
@@ -519,7 +530,7 @@ def _personaldashboard_table_for_user_query(request, q):
                     _personaldashboard_section_count(pks_by_name, cached_result), _pd_download_url(q))
         except Exception as e:
             cache.delete(explorer_query_cache_key(q.query.id))
-            logger.error(f"Error processing query {q.id}: {e}")
+            logger.exception(f"Error processing query {q.id}: {e}")
             return _personaldashboard_failed_row(q, f"{q.query.title} [QUERY FAILED]")
     if q.python_query:
         try:
@@ -656,6 +667,14 @@ def personaldashboard_section(request, user_query_id):
             request,
             'YSE_App/personaldashboard_section.html',
             {'transient_cat': None, 'unsupported_reason': reason},
+        )
+    if _personaldashboard_row_failed(row):
+        # The query raised (database unreachable, time cap, bad SQL); the
+        # cause is in the server log. Say so rather than show an empty table.
+        return render(
+            request,
+            'YSE_App/personaldashboard_section.html',
+            {'transient_cat': None, 'section_failed': True},
         )
     return render(
         request,
