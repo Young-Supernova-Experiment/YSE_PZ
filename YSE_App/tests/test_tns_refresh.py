@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.contrib.auth.models import Permission
 from django.contrib.messages import get_messages
-from django.test import Client
+from django.test import Client, SimpleTestCase
 from django.urls import reverse
 
 from YSE_App.services import tns_resync
@@ -75,3 +75,47 @@ class DetailRefreshTests(TnsResyncTestBase):
         self.assertIn("no TNS designation", self.submit())
         self.assertIn("could not be imported", self.submit())
         resync.assert_called_with(self.transient, dry_run=False, spectra=True, import_missing=False)
+
+    @mock.patch.object(tns_resync, "_legacy_proc", side_effect=PermissionError("cron unavailable"))
+    @mock.patch.object(tns_resync, "default_client")
+    def test_existing_object_import_does_not_initialize_cron(self, client, legacy):
+        client.return_value = FakeTNS({"2026rsa": self._second_reply()}, files={SPEC_URL: SPEC_TEXT})
+        self.assertIn("classification updated", self.submit())
+        self.assertEqual(self._counts(), (2, 1))
+        legacy.assert_not_called()
+
+    @mock.patch.object(tns_resync, "resync_object", side_effect=PermissionError("private detail"))
+    def test_permission_failure_logs_operations_only(self, resync):
+        with self.assertLogs("YSE_App.tns_refresh_views", level="ERROR") as logs:
+            message = self.submit()
+        self.assertIn("server could not access", message)
+        self.assertIn("PermissionError", logs.output[0])
+        self.assertIn("tns_resync.refresh_from_detail", logs.output[0])
+        self.assertNotIn("private detail", message + logs.output[0])
+
+
+class SecureRefreshTests(SimpleTestCase):
+    def setUp(self):
+        self.tns = tns.TNSClient("https://tns.example.com/api", "test", "1", "synthetic")
+
+    @mock.patch("YSE_App.sharing.tns.requests.post")
+    def test_no_plaintext_api_or_download(self, post):
+        with self.assertRaises(tns.TNSError):
+            tns.TNSClient("http://tns.example.com/api", "test", "1", "synthetic").get_object("2026rsa")
+        with self.assertRaises(tns.TNSError):
+            self.tns.get_file_text("http://tns.example.com/file.txt")
+        post.assert_not_called()
+
+    @mock.patch("YSE_App.sharing.tns.requests.post")
+    def test_upgrade_legacy_file_and_reject_redirects(self, post):
+        post.return_value.status_code = 200
+        post.return_value.text = "synthetic data"
+        self.assertEqual(self.tns.get_file_text("http://www.wis-tns.org/file.txt"), "synthetic data")
+        self.assertEqual(post.call_args.args[0], "https://www.wis-tns.org/file.txt")
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        post.return_value.status_code = 307
+        with self.assertRaises(tns.TNSError):
+            self.tns.get_file_text("https://tns.example.com/file.txt")
+        with self.assertRaises(tns.TNSError):
+            self.tns.get_object("2026rsa")
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
