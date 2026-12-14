@@ -66,6 +66,11 @@ def _str_setting(env_name, section, key, fallback=''):
     return '' if (value.startswith('<') and value.endswith('>')) else value
 
 
+PSTAMP_HTTPS_BASE = _str_setting(
+    'YSE_PSTAMP_HTTPS_BASE', 'site_settings', 'PSTAMP_HTTPS_BASE', 'https://pstamp.ipp.ifa.hawaii.edu',
+)
+
+
 def _list_setting(env_name, section, key):
     return [v.strip() for v in _str_setting(env_name, section, key).split(',') if v.strip()]
 

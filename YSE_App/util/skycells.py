@@ -3,6 +3,7 @@
 
 """skycell utils.  Get image/tarball name for given candidates"""
 
+from YSE_App.common import pstamp
 from YSE_App.models.transient_models import *
 from YSE_App.models.survey_models import *
 import datetime
@@ -44,13 +45,13 @@ def getskycell(ra,dec):
 
 	session = requests.Session()
 	session.auth = ('ps1sc','skysurveys')
-	skycellurl = 'https://pstamp.ipp.ifa.hawaii.edu/findskycell.php'
+	skycellurl = pstamp.service_url('findskycell.php')
 	
 	# First login. Returns session cookie in response header. Even though status_code=401, it is ok
-	page = session.post(skycellurl)
+	page = pstamp.post(session, skycellurl)
 
 	info = {'ra': (None, ra), 'dec': (None, dec)}
-	page = session.post(skycellurl, data=info)
+	page = pstamp.post(session, skycellurl, data=info)
 
 	skycell = page.text.split("<tr><td>RINGS.V3</td><td>skycell.")[-1].split('</td>')[0]
 	xpos = page.text.split("<tr><td>RINGS.V3</td><td>skycell.")[-1].split('<td>')[1].split('</td>')[0]
