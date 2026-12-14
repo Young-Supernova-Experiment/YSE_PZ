@@ -2,6 +2,7 @@
 
 import requests
 from requests.auth import HTTPBasicAuth, HTTPDigestAuth
+from YSE_App.common.pstamp import RESULTS_BASE, post as _pstamp_post, service_url
 from YSE_App.common.ingest_http import default_timeout, ingest_session, upload_timeout
 from YSE_App.common.ingest_http import http as ingest_http  # timeouts + retries (#473)
 from astropy.io import fits
@@ -180,20 +181,6 @@ def parse_mdc(mdc_text):
             
     return mdc
             
-
-def _pstamp_post(session, url, **kwargs):
-    """POST to the IPP postage-stamp server without following redirects (#422).
-
-    pstamp answers http:// with a 301 to https://, and requests re-sends a redirected
-    POST as a GET without its body: the upload "succeeded" without submitting anything
-    and status.php returned a page with no status table. Fail loudly instead.
-    """
-    page = session.post(url, allow_redirects=False, **kwargs)
-    if page.is_redirect or page.is_permanent_redirect:
-        raise RuntimeError(
-            'pstamp POST to %s was redirected to %s; nothing was sent. '
-            'Use the https:// URL.' % (url, page.headers.get('Location')))
-    return page
 
 class ForcedPhot(CronJobBase):
 
@@ -458,8 +445,7 @@ class ForcedPhot(CronJobBase):
                 img_dict[k][img_key_out] = []
                 img_dict[k][img_key_out+'_png'] = []
 
-                session = ingest_session()
-                session.auth = (self.options.ifauser,self.options.ifapass)
+                # Result files are served separately from the authenticated API (#1068).
                 for i in range(len(img_dict[k][img_key_in])):
                     if img_dict[k][img_key_in][i] is None:
                         img_dict[k][img_key_out] += [None]
@@ -474,7 +460,8 @@ class ForcedPhot(CronJobBase):
                     filename = img_dict[k][img_key_in][i].split('/')[-1]
                     outfile = "{}/{}".format(outdir,filename)
                     
-                    fits_response = session.get(img_dict[k][img_key_in][i],stream=True)
+                    fits_response = ingest_http.get(img_dict[k][img_key_in][i],stream=True)
+                    fits_response.raise_for_status()
                     with open(outfile,'wb') as fout:
                         shutil.copyfileobj(fits_response.raw, fout)
 
@@ -607,7 +594,7 @@ class ForcedPhot(CronJobBase):
 
         phot_dict = {}
         for request_name in request_names:
-            phot_link = 'http://128.171.123.254:22281/ds/pstampresults/'
+            phot_link = RESULTS_BASE + '/pstampresults'
             phot_results_link = '{}/{}/'.format(phot_link,request_name)
 
             phot_page = ingest_http.get(url=phot_results_link)
@@ -691,9 +678,9 @@ class ForcedPhot(CronJobBase):
 
     def get_stamps(self,request_name,transient_list):
 
-        stamp_link = 'http://128.171.123.254:22281/ds/yse-pstamp-results/'
+        stamp_link = RESULTS_BASE + '/yse-pstamp-results'
         stamp_results_link = '{}/{}/results.mdc'.format(stamp_link,request_name)
-        stamp_fitsfile_link = '{}/{}/'.format(stamp_link,request_name)
+        stamp_fitsfile_link = '{}/{}'.format(stamp_link,request_name)
         
         stamps_page = ingest_http.get(url=stamp_results_link)
         if stamps_page.status_code != 200:
@@ -767,7 +754,7 @@ class ForcedPhot(CronJobBase):
     
     def get_status(self,request_name):
         
-        status_link = 'https://pstamp.ipp.ifa.hawaii.edu/status.php'
+        status_link = service_url('status.php')
         session = ingest_session()
         session.auth = (self.options.ifauser,self.options.ifapass)
 
@@ -915,7 +902,7 @@ class ForcedPhot(CronJobBase):
 
         session = ingest_session()
         session.auth = (self.options.ifauser,self.options.ifapass)
-        stampurl = 'https://pstamp.ipp.ifa.hawaii.edu/upload.php'
+        stampurl = service_url('upload.php')
 
         # First login. Returns session cookie in response header. Even though status_code=401, it is ok
         page = _pstamp_post(session, stampurl)
