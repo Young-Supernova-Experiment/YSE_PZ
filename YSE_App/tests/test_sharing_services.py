@@ -82,7 +82,7 @@ class TNSRouter:
         self.search_hits = search_hits if search_hits is not None else []
         self.not_ready = not_ready
 
-    def __call__(self, url, headers=None, data=None, files=None, timeout=None):
+    def __call__(self, url, headers=None, data=None, files=None, timeout=None, allow_redirects=False):
         self.calls.append({"url": url, "headers": headers, "data": data, "files": files, "timeout": timeout})
         if url.endswith("/bulk-report"):
             return FakeResponse({"id_code": 200, "id_message": "OK", "data": {"report_id": self.report_id}})
@@ -665,7 +665,7 @@ class RetrievalTests(SharingBase):
         other = create_minimal_transient(self.staff, name="yse_cand_002", ra=80.0, dec=5.0)
         router = TNSRouter()
 
-        def hits_for(url, headers=None, data=None, files=None, timeout=None):
+        def hits_for(url, headers=None, data=None, files=None, timeout=None, allow_redirects=False):
             query = json.loads(data["data"]) if data and "data" in data else {}
             if url.endswith("/get/search") and query.get("ra", "").startswith("10.0"):
                 router.search_hits = [{"objname": "2026rrr", "prefix": "AT", "objid": 1}]

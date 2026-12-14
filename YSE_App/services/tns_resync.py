@@ -276,8 +276,11 @@ def _photometry_upload(jd: dict) -> Optional[dict]:
     """The TNS cron's photometry upload document for ``jd`` (TNS header, Public, reference), or None."""
     if not jd.get("photometry"):
         return None
+    # #1075: web workers should not initialize the cron's optional archival clients.
+    from YSE_App.common.tns_photometry import parse_photometry
+
     try:
-        phot, *_rest = _legacy_proc().getTNSPhotometry(jd)
+        phot, *_rest = parse_photometry(jd)
     except (ValueError, KeyError, TypeError, IndexError) as exc:  # e.g. no magnitude at all
         log.info("TNS re-sync: %s photometry not usable: %s", jd.get("objname"), exc)
         return None

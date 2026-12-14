@@ -1,6 +1,7 @@
 """Refresh an existing transient from TNS at an editor's request."""
 
 import logging
+import traceback
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -31,8 +32,15 @@ def refresh_tns(request, transient_id):
         messages.warning(request, "TNS refresh is unavailable. Please contact the site administrator.")
     except Exception as exc:
         # Upstream exceptions may include request details. Keep them out of messages and logs.
-        logger.error("TNS detail refresh failed (%s)", type(exc).__name__)
-        messages.warning(request, "TNS refresh did not finish. Check the data and try again later.")
+        frames = traceback.walk_tb(exc.__traceback__)
+        operations = ["%s.%s:%d" % (frame.f_globals.get("__name__"), frame.f_code.co_name, line)
+                      for frame, line in frames]
+        logger.error("TNS detail refresh failed (%s) in %s", type(exc).__name__, " > ".join(operations))
+        if isinstance(exc, PermissionError):
+            messages.warning(request, "The server could not access a resource needed for the TNS refresh. "
+                             "Please contact the site administrator.")
+        else:
+            messages.warning(request, "TNS refresh did not finish. Check the data and try again later.")
     else:
         if result is None:
             messages.info(request, "A TNS refresh is already running for this transient.")

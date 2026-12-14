@@ -29,6 +29,7 @@ import logging
 import math
 import os
 from typing import Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
@@ -517,6 +518,20 @@ def _rate_limited(response, body) -> "TNSRateLimited":
                           response=body)
 
 
+def _https_url(url):
+    """Require TLS before sending a TNS API key, including on file requests."""
+    from YSE_App.common.url_utils import https_url
+
+    try:
+        secure = https_url(url)
+        parsed = urlsplit(secure)
+        if parsed.scheme == "https" and parsed.hostname and parsed.username is None:
+            return secure
+    except (TypeError, ValueError):
+        pass
+    raise TNSError("TNS requires an HTTPS URL.")
+
+
 class TNSClient:
     """Thin wrapper over the TNS API (form-encoded POSTs with the tns_marker User-Agent)."""
 
@@ -551,13 +566,15 @@ class TNSClient:
         payload = {"api_key": self.api_key}
         payload.update(data or {})
         try:
-            response = requests.post(self.url(path), headers=self.headers, data=payload, files=files,
-                                     timeout=self.timeout)
+            response = requests.post(_https_url(self.url(path)), headers=self.headers, data=payload, files=files,
+                                     timeout=self.timeout, allow_redirects=False)
         except (requests.ConnectionError, requests.Timeout) as exc:
             raise TNSTransportError("TNS unreachable: %s" % exc) from exc
         except requests.RequestException as exc:
             raise TNSTransportError("TNS request failed: %s" % exc) from exc
         status = response.status_code
+        if 300 <= status < 400:
+            raise TNSError("TNS redirected the request. Check the HTTPS service URL.", status_code=status)
         try:
             body = response.json()
         except ValueError:
@@ -607,13 +624,15 @@ class TNSClient:
     def get_file_text(self, url: str) -> str:
         """Download a TNS file (a spectrum's ``asciifile``) as text, with the API calls' errors (#438)."""
         try:
-            response = requests.post(url, headers=self.headers, data={"api_key": self.api_key},
-                                     timeout=self.timeout)
+            response = requests.post(_https_url(url), headers=self.headers, data={"api_key": self.api_key},
+                                     timeout=self.timeout, allow_redirects=False)
         except (requests.ConnectionError, requests.Timeout) as exc:
             raise TNSTransportError("TNS unreachable: %s" % exc) from exc
         except requests.RequestException as exc:
             raise TNSTransportError("TNS request failed: %s" % exc) from exc
         status = response.status_code
+        if 300 <= status < 400:
+            raise TNSError("TNS redirected the request. Check the HTTPS service URL.", status_code=status)
         if status == 429:
             raise _rate_limited(response, None)
         if status >= 500:

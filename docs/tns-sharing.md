@@ -188,3 +188,12 @@ This uses the scheduled resync service account, observation access rules,
 classification and redshift precedence. A locally chosen classification
 that differs from the previous TNS class is preserved. The button cannot
 create a missing transient or change the scheduled import.
+
+TNS requests and spectrum downloads use HTTPS. The client upgrades known
+legacy TNS HTTP links before making a request. It refuses unrecognized HTTP
+addresses and redirects. Configure the final HTTPS endpoint directly.
+
+A refresh message appears once after the POST. Reloading the page clears
+the message without repeating the import. For a server access warning,
+check the application error log for the exception type and the operations
+leading to it. No data values are needed to identify the failing operation.
