@@ -39,7 +39,8 @@ class PstampPostGuardTests(SimpleTestCase):
             self.assertEqual(_pstamp_post(session, "https://pstamp.example/status.php").status_code, status)
 
 
-@override_settings(PSTAMP_HTTPS_BASE="https://service.example.com/pstamp/")
+@override_settings(PSTAMP_HTTPS_BASE="https://service.example.com/pstamp/",
+                   PSTAMP_RESULTS_BASE="https://results.example.com/ds/")
 class PstampAddressTests(SimpleTestCase):
     """All users, names, addresses and data here are synthetic."""
 
@@ -80,7 +81,7 @@ class PstampAddressTests(SimpleTestCase):
             self.job.submit_to_ipp(BytesIO(b"test"))
         session.return_value.post.assert_not_called()
 
-    @mock.patch.object(forced, "ingest_http")
+    @mock.patch("YSE_App.common.ingest_http.http")
     def test_result_paths_and_missing_files(self, http):
         http.get.return_value.status_code = 404
         with self.assertRaisesRegex(RuntimeError, "results page"):
@@ -90,15 +91,64 @@ class PstampAddressTests(SimpleTestCase):
         self.assertEqual([urlsplit(c.kwargs["url"]).path for c in http.get.call_args_list],
                          ["/ds/pstampresults/job/", "/ds/yse-pstamp-results/job/results.mdc"])
         for call in http.get.call_args_list:
-            self.assertEqual(urlsplit(call.kwargs["url"]).port, 22296)
+            self.assertEqual(urlsplit(call.kwargs["url"]).scheme, "https")
+            self.assertEqual(urlsplit(call.kwargs["url"]).netloc, "results.example.com")
+            self.assertFalse(call.kwargs["allow_redirects"])
 
     @mock.patch.object(forced, "ingest_session")
-    @mock.patch.object(forced, "ingest_http")
+    @mock.patch("YSE_App.common.ingest_http.http")
     @mock.patch.object(forced.os.path, "exists", return_value=True)
     def test_stamp_download_uses_anonymous_client(self, exists, http, session):
-        url = "http://results.example.com/image.fits"
+        url = "https://results.example.com/ds/image.fits"
+        http.get.return_value.status_code = 403
         http.get.return_value.raise_for_status.side_effect = requests.HTTPError()
         with self.assertRaises(requests.HTTPError):
             self.job.get_images({"test": {"warp_image_link": [url], "warp_image_mjd": [60000]}})
-        http.get.assert_called_once_with(url, stream=True)
+        http.get.assert_called_once_with(url=url, stream=True, allow_redirects=False)
         session.assert_not_called()
+
+    @mock.patch("YSE_App.common.ingest_http.http")
+    def test_refuses_insecure_and_redirected_downloads(self, http):
+        for base in ("", "http://results.example.com/ds"):
+            with self.settings(PSTAMP_RESULTS_BASE=base), self.assertRaises(ImproperlyConfigured):
+                self.job.get_stamps("job", [])
+        with self.assertRaises(ImproperlyConfigured):
+            forced.download("http://results.example.com/ds/job/file.fits")
+        http.get.assert_not_called()
+        http.get.return_value = _response(302, "http://results.example.com/ds/job/results.mdc")
+        http.get.return_value._content_consumed = True
+        with self.assertRaisesRegex(RuntimeError, "redirected"):
+            self.job.get_stamps("job", [])
+        http.get.assert_called_once_with(url="https://results.example.com/ds/yse-pstamp-results/job/results.mdc",
+                                         stream=False, allow_redirects=False)
+
+    @mock.patch("YSE_App.common.ingest_http.http")
+    def test_result_listings_and_fits_use_same_https_base(self, http):
+        for collection, filename in (("pstampresults", "detectability.fits"),
+                                     ("yse-pstamp-results", "image.fits")):
+            with self.subTest(collection=collection):
+                directory = forced.results_url(collection) + "/job/"
+                self.assertEqual(directory, "https://results.example.com/ds/%s/job/" % collection)
+                response = _response(200)
+                response.raw = BytesIO(b"synthetic data")
+                http.get.return_value = response
+                self.assertIs(forced.download(directory), response)
+                http.get.assert_called_with(url=directory, stream=False, allow_redirects=False)
+                stream = forced.download(directory + filename, stream=True)
+                self.assertEqual(stream.raw.read(), b"synthetic data")
+                http.get.assert_called_with(url=directory + filename, stream=True, allow_redirects=False)
+
+    @override_settings(PSTAMP_RESULTS_BASE=None)
+    def test_unconfigured_store_keeps_current_download_paths(self):
+        for collection in ("pstampresults", "yse-pstamp-results"):
+            base = urlsplit(forced.results_url(collection))
+            self.assertEqual(base.port, 22296)
+            self.assertEqual(base.path, "/ds/" + collection)
+
+    @mock.patch("YSE_App.common.ingest_http.http")
+    def test_tls_error_does_not_retry_over_http(self, http):
+        url = forced.results_url("pstampresults") + "/job/"
+        http.get.side_effect = requests.exceptions.SSLError("synthetic")
+        with self.assertRaises(requests.exceptions.SSLError):
+            self.job.get_phot(["job"], ["synthetic"], [1.0], [2.0], {})
+        http.get.assert_called_once_with(url=url, stream=False, allow_redirects=False)
