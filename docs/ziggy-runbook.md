@@ -3735,8 +3735,72 @@ The TNS cron keeps working under the share rule from #647: its header is new, an
 
 <a id="changelog"></a>
 
+### Deployment branch recovery
+
+Deploy Stack stops before fetching or resetting if the active branch differs
+from the target or HEAD is detached. Ryan or David performs this recovery
+on the affected test stack during a maintenance window. Wait for active
+deployments to finish. Keep the checkout idle until verification.
+
+1. Select **one** target in Bash. For the develop stack use
+
+   ```bash
+   stack=/data/yse_pz/YSE_PZ_test
+   target=develop
+   ```
+
+   For the experimental stack use
+
+   ```bash
+   stack=/data/yse_pz/YSE_PZ_experimental
+   target=experimental
+   ```
+
+2. Inspect the branch and local work.
+
+   ```bash
+   cd "$stack" || exit 1
+   git status --short --branch
+   git remote get-url origin
+   git worktree list
+   ```
+
+   Expect the Young-Supernova-Experiment/YSE_PZ remote. Stop for local
+   changes, untracked files, a missing target branch or a target checked
+   out elsewhere. Have the owner preserve local work before continuing.
+
+3. Check history against fresh remote branches.
+
+   ```bash
+   git fetch origin || exit 1
+   git log --oneline HEAD --not --remotes=origin
+   git log --oneline "origin/$target..$target"
+   git diff --stat HEAD "origin/$target"
+   ```
+
+   Both logs must be empty. Otherwise stop and have the owner preserve
+   and reconcile local commits. Review the diff for hotfixes absent from
+   the target. Backport any required fixes through PRs before proceeding.
+
+4. As the operator, advance the inactive target only by fast-forward,
+   then switch directly to the intended revision.
+
+   ```bash
+   git fetch origin "refs/heads/$target:refs/heads/$target" &&
+     git switch --no-guess --no-overwrite-ignore "$target" &&
+     test "$(git symbolic-ref --short HEAD)" = "$target" &&
+     test "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$target")" &&
+     git status --short --branch
+   ```
+
+   Expect a clean target branch at its remote tip. Stop on any failure.
+   Never force a checkout or reset the previous branch. Re-run the latest
+   Deploy Stack for the target tip with the guard in place. Confirm that
+   deployment and its login smoke test both pass before ending maintenance.
+
 ## 6 · Changelog
 
+* 2026-12-14 v128, **Deployment branch recovery** (#1067). Check the active branch before each test deployment. Operators should follow the recovery steps above for a mismatch or detached HEAD before retrying.
 * 2026-11-30 v127, **nothing to run** (no migration, no package). OSC step 2.4/2.5: the dry run removes old reports before writing (`--report` appends), and `osc_report_summary` counts each entry once and says when a report holds more than one run; see `docs/osc-import.md`.
 * 2026-11-26 v126, **nothing to run** (no migration, no package). OSC step 3: `osc_report_summary --pilot` picks the pilot entries from the dry-run report, replacing the `<more entry names>` placeholder that the shell read as three names; see `docs/osc-import.md`.
 * 2026-11-25 v125, **nothing to run** (docs only). The OSC import commands (steps 1-6) moved to `docs/osc-import.md`, with the shell variables to declare first; the two OSC sections here now point there.
