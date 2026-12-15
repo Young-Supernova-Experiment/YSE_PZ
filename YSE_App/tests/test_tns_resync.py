@@ -287,6 +287,32 @@ class CommandTests(TnsResyncTestBase):
             out = self._call("--names", "2026rsa", "--sleep", "0", "--apply")
             self.assertIn("Re-sync: 0 transients", out)  # resumes: re-synced within 7 days
 
+    def test_guard_even_for_preview_and_empty_file(self):
+        from django.core.management.base import CommandError
+        with mock.patch.object(tns_resync, "default_client") as client:
+            for args in ((), ("--all",), ("--names", ","), ("--name-range", "2026aba-2026aaa"),
+                         ("--names", "2026rsa", "--all"), ("--max", "0")):
+                with self.assertRaises(CommandError):
+                    self._call(*args)
+            with mock.patch("builtins.open", mock.mock_open(read_data="# blank")):
+                with self.assertRaises(CommandError):
+                    self._call("--names-file", "synthetic")
+            client.assert_not_called()
+
+    def test_range_file_and_checkpoint(self):
+        from YSE_App.management.commands.tns_resync import name_range
+        self.assertEqual(len(list(name_range("2026aaa-2026aba"))), 27)
+        self.assertEqual(list(name_range("2026Z-2026aa")), ["2026Z", "2026aa"])
+        client = FakeTNS({"2026rsa": self._second_reply()}, files={SPEC_URL: SPEC_TEXT})
+        with mock.patch.object(tns_resync, "default_client", return_value=client):
+            with mock.patch("YSE_App.management.commands.tns_resync.open",
+                            mock.mock_open(read_data="2026rsa\n2026rsa"), create=True):
+                self.assertIn("Re-sync: 1 transients", self._call("--names-file", "synthetic", "--sleep", "0"))
+            args = ("--all", "--confirm-all", "--chunk-size", "1", "--sleep", "0")
+            self.assertIn("--after-pk %d" % self.transient.pk, self._call(*args))
+            self.assertNotIn("2026rsa:", self._call(*args, "--after-pk", str(self.transient.pk)))
+            self.assertEqual(self._counts(), (0, 0))
+
     def test_named_object_we_lack(self):
         with mock.patch.object(tns_resync, "default_client", return_value=FakeTNS({})):
             out = self._call("--names", "2026zzz", "--sleep", "0")
