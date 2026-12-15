@@ -177,6 +177,9 @@ class NEDClient:
             raise NEDError("%s: HTTP %s" % (service, response.status_code))
         return parse_votable(response.content)
 
+    def overview(self, name: str) -> List[dict]:
+        return self._get("OverviewOfObject", {"TARGET": name})
+
     def cone_search(self, ra: float, dec: float, radius_arcmin: float, *, maxrec: int = 200) -> List[NEDObject]:
         """Objects with a redshift within ``radius_arcmin`` of (ra, dec), in decimal degrees."""
         params = {"LON": "%.7fd" % ra, "LAT": "%.7fd" % dec, "CSYS": "Equatorial", "EQUINOX": "J2000.0",

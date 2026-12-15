@@ -405,6 +405,24 @@ class OSCWriterTests(TestCase):
         plan = osc.parse_entry(name, data or entry(), origin='test/%s.json' % name)
         return Writer(self.user).apply_entry(plan)
 
+    def test_catalog_quantities_survive_download_and_plot(self):
+        from YSE_App.services.download_stream import serialized_rows
+        from YSE_App.services.catalog_photometry import native_values
+        from YSE_App import view_utils
+
+        self.apply()
+        rows = TransientPhotData.objects.select_related('catalog_info', 'band__instrument')
+        records = [r['fields']['osc'] for r in serialized_rows(rows)]
+        limit = next(r for r in records if r.get('limit'))
+        self.assertAlmostEqual(limit['flux_limit'], 10**(0.4*(23.9-22.5)))
+        self.assertEqual(limit['upperlimitsigma'], 3)
+        radio = rows.get(catalog_info__frequency=8.5)
+        self.assertEqual(list(native_values(radio.catalog_info)), [('fluxdensity', 120, 'µJy', 20)])
+        view_utils._load_heavy_plot_stack()
+        self.assertEqual(len(view_utils._native_panels(rows, 400)), 2)
+        writer = Writer(self.user)
+        self.assertNotEqual(writer.band(self.nocam, 'R'), writer.band(self.nocam, 'r'))
+
     def test_new_transient_takes_everything_from_the_osc(self):
         result = self.apply()
         self.assertTrue(result['created'])
@@ -851,7 +869,7 @@ class ReportSummaryTests(SimpleTestCase):
             line('SN2001aa', 'skip: no match and no position'),
             line('SN2002bb', 'add data to 2002bb (matched by name 2002bb)', photometry={'superseded_existing': 1}),
             line('PS1-13abc', 'add data to 2013xyz (matched by alternate name PS1-13abc)'),
-            line('SN2003cc', 'create SN2003cc', host={'status': 'discrepant', 'distance_mpc': 12.5}),
+            line('SN2003cc', 'create SN2003cc', host={'status': 'discrepant', 'distance_mpc': 20.0}),
             line('SN2004dd', 'create SN2004dd', host={'status': 'consistent', 'distance_mpc': 80.0}),
             {'entry': 'SN2005ee', 'counts': {}, 'error': 'boom', 'stage': 'preview',
              'preview': {'action': 'skip: no match and no position'}},
@@ -861,7 +879,7 @@ class ReportSummaryTests(SimpleTestCase):
         self.assertEqual(picked['no IAU name, matched by alternate name'], 'PS1-13abc')
         self.assertEqual(picked['superseded_existing'], 'SN2002bb')
         self.assertIsNone(picked['review'])
-        self.assertEqual(picked['host nearer than 20 Mpc'], 'SN2003cc')
+        self.assertEqual(picked['host at or within 20 Mpc'], 'SN2003cc')
         self.assertEqual(picked['host farther than 20 Mpc'], 'SN2004dd')
 
     def test_command_pilot(self):

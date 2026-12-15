@@ -680,6 +680,10 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
                 'source_aliases': point['source_aliases'], 'points': []}
         phot_set['points'].append(point)
 
+    from . import reductions
+    candidates = reductions.mark(phot_sets.values(), sources)
+    if candidates:
+        warnings.append('possible repeated reductions: %d points' % candidates)
     fields = _transient_fields(name, quantities, warnings)
     fallback_mjd = None
     for candidate in (fields['disc_date'], fields['abs_mag_peak_date']):

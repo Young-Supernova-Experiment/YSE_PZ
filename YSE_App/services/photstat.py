@@ -104,6 +104,9 @@ class PhotPoint:
     photometry_id: Optional[int] = None
     # The ``TransientPhotData`` id (per-point access rules, #648).
     point_id: Optional[int] = None
+    catalog: bool = False
+    upper: bool = False
+    lower: bool = False
 
 
 _finite = phot_points.finite
@@ -111,6 +114,8 @@ _finite = phot_points.finite
 
 def is_detection(point: PhotPoint) -> bool:
     """The light-curve plot's detection rule, minus flagged points."""
+    if point.catalog:
+        return not (point.flagged or point.upper or point.lower) and _finite(point.mag) is not None
     return (not point.flagged) and phot_points.is_detection(
         point.mag, point.mag_err, point.flux, point.flux_err
     )
@@ -124,6 +129,8 @@ def limiting_mag(point: PhotPoint) -> Optional[float]:
     """
     if point.flagged:
         return None
+    if point.catalog:
+        return _finite(point.mag) if point.upper else None
     return phot_points.limiting_mag(point.flux, point.flux_err, point.flux_zero_point)
 
 
@@ -281,7 +288,8 @@ def _phot_rows(transient_ids: Sequence[int], point_filter=None):
     return rows.values_list(
         'photometry__transient_id', 'band_id', 'band__name', 'obs_date',
         'mag', 'mag_err', 'flux', 'flux_err', 'flux_zero_point', 'quality_mask',
-        'photometry_id', 'pk',
+        'photometry_id', 'pk', 'catalog_info__phot_data_id', 'catalog_info__upperlimit',
+        'catalog_info__lowerlimit', 'catalog_info__extra',
     )
 
 
@@ -296,12 +304,15 @@ def points_by_transient(transient_ids: Sequence[int], point_filter=None) -> Dict
     if not ids:
         return grouped
     for (tid, band_id, band_name, obs_date, mag, mag_err, flux, flux_err, zp, mask, phot_id,
-         point_id) in _phot_rows(ids, point_filter):
+         point_id, catalog, upper, lower, extra) in _phot_rows(ids, point_filter):
+        from .catalog_photometry import reduction
+        if reduction(extra) == 'alternate':
+            continue
         grouped[tid].append(PhotPoint(
             mjd=datetime_to_mjd(obs_date), band_id=band_id, band_name=band_name or '',
             mag=mag, mag_err=mag_err, flux=flux, flux_err=flux_err, flux_zero_point=zp,
             flagged=is_legacy_flagged(mask, 'TransientPhotData'), photometry_id=phot_id,
-            point_id=point_id,
+            point_id=point_id, catalog=catalog is not None, upper=bool(upper), lower=bool(lower),
         ))
     return grouped
 

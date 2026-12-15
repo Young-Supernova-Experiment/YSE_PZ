@@ -73,8 +73,13 @@ class InstrumentResolver:
                     (row.mjd_min, row.mjd_max, row.yse_instrument))
         return self._aliases
 
+    def has_intervals(self, telescope, instrument):
+        table = self._alias_table()
+        return any(lo is not None or hi is not None for variant in string_variants(telescope, instrument)
+                   for lo, hi, _ in table.get(variant, ()))
+
     def resolve(self, telescope: Optional[str], instrument: Optional[str], mjd: Optional[float] = None):
-        key = (telescope or '', instrument or '', None if mjd is None else round(mjd))
+        key = (telescope or '', instrument or '', mjd if self.has_intervals(telescope, instrument) else None)
         if key not in self._cache:
             self._cache[key] = self._lookup(telescope, instrument, mjd) or self.unknown()
         return self._cache[key]
@@ -94,8 +99,8 @@ class InstrumentResolver:
         for variant in variants:
             if variant == ('', ''):
                 continue
-            for lo, hi, inst in table.get(variant, ()):
-                if mjd is None or ((lo is None or mjd >= lo) and (hi is None or mjd < hi)):
+            for lo, hi, inst in sorted(table.get(variant, ()), key=lambda item: item[:2] == (None, None)):
+                if (lo is None or (mjd is not None and mjd >= lo)) and (hi is None or (mjd is not None and mjd < hi)):
                     return inst
         for _, inst_name in string_variants(telescope, instrument):
             if inst_name:

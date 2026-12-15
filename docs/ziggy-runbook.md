@@ -3875,6 +3875,8 @@ Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and work
 
 ## 6 · Changelog
 
+* 2026-12-14 v133, **OSC pilot** (#1102–#1114). Nothing to run at deployment. Before further OSC imports, review the new instrument plan, positions and pilot checks in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md. No automatic re-import.
+
 * 2026-12-14 v132, **WISeREP** (#1087, #1088). See the optional public spectra checks above. Disabled pending provider verification.
 * 2026-12-14 v131, **TNS selections** (#1086). Optional. Use the guarded examples in the TNS backfill section.
 * 2026-12-14 v130, **Production recovery** (#1081–#1085). Run `<PROD_PYTHON> /data/yse_pz/YSE_PZ/manage.py brokers --all` under the service environment. Expect Fink and Lasair disabled. If an explicit list includes them, remove just those slugs from the existing nonempty list and pause corresponding stream services. Reload web and job workers and repeat the check. Restore individual slugs explicitly only after a controlled successful lookup. For SALT, refit one failed ATLAS target and verify c/o bands and fit status before any further retries. Check both Summary layouts and a new inbox notification.
