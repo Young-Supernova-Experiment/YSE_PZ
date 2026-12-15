@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime
 import time
+import re
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
@@ -44,12 +45,61 @@ def _split(value):
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 
+def name_range(value):
+    """Inclusive same-year TNS designations, including z -> aa."""
+    match = re.fullmatch(r"(20[0-9]{2})([A-Za-z]{1,5})-\1([A-Za-z]{1,5})", value)
+    if not match:
+        raise CommandError("Expected two same-year designations, e.g. 2026aaa-2026aba.")
+    year, first, last = match.groups()
+
+    def rank(suffix):
+        n = 0
+        for letter in suffix.lower():
+            n = 26 * n + ord(letter) - 96
+        return n
+
+    start, stop = rank(first), rank(last)
+    if start > stop or stop - start >= 10000:
+        raise CommandError("Choose an ascending range of at most 10000 names.")
+    for number in range(start, stop + 1):
+        suffix = ""
+        while number:
+            number, digit = divmod(number - 1, 26)
+            suffix = chr(97 + digit) + suffix
+        yield year + (suffix.upper() if len(suffix) == 1 else suffix)
+
+
+def targets(opts):
+    selectors = ("names", "names_file", "name_range", "all")
+    if sum(opts[k] is not None for k in selectors[:3]) + opts["all"] > 1:
+        raise CommandError("Choose only one name selector or --all.")
+    if opts["names_file"] is not None:
+        try:
+            with open(opts["names_file"], encoding="utf-8-sig") as stream:
+                names = [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
+        except (OSError, UnicodeError) as exc:
+            raise CommandError("Cannot read UTF-8 names file.") from exc
+    elif opts["name_range"] is not None:
+        names = list(name_range(opts["name_range"]))
+    else:
+        names = _split(opts["names"])
+    if any(opts[k] is not None for k in selectors[:3]) and not names:
+        raise CommandError("No target names provided.")
+    return list(dict.fromkeys(names))
+
+
 class Command(BaseCommand):
     help = "Re-sync classifications, photometry and spectra from TNS; import missing TNS objects (dry run by default)."
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true", help="Write the changes (default: dry run).")
-        parser.add_argument("--names", default="", help="Comma-separated transient or TNS names.")
+        parser.add_argument("--names-file", help="UTF-8, one name per line.")
+        parser.add_argument("--name-range", help="Inclusive, e.g. 2026aaa-2026aba.")
+        parser.add_argument("--all", action="store_true", help="Check all local TNS targets.")
+        parser.add_argument("--confirm-all", action="store_true", help="Allow full catalog network access.")
+        parser.add_argument("--chunk-size", type=int, default=100, help="Targets per batch (1-500).")
+        parser.add_argument("--after-pk", type=int, default=0, help="Resume --all after a completed batch.")
+        parser.add_argument("--names", help="Comma-separated transient or TNS names.")
         parser.add_argument("--status", default="", help="Comma-separated transient statuses (e.g. Ignore,New).")
         parser.add_argument("--since", default="", help="YYYY-MM-DD: transients discovered on or after this day; "
                                                         "with --import-missing / --missing-only also the start "
@@ -70,7 +120,25 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         dry_run = not opts["apply"]
         since, until = _date(opts["since"]), _date(opts["until"])
-        names = _split(opts["names"])
+        names = targets(opts)
+        size = opts["chunk_size"]
+        if not 1 <= size <= 500 or (opts["max"] is not None and opts["max"] <= 0):
+            raise CommandError("Use --chunk-size 1-500 and a positive --max.")
+        if opts["after_pk"] < 0 or (opts["after_pk"] and not opts["all"]):
+            raise CommandError("--after-pk requires --all and a nonnegative key.")
+        if opts["all"]:
+            if any((since, until, opts["status"], opts["missing_only"], opts["import_missing"], opts["never_synced"])):
+                raise CommandError("--all checks existing targets only. Run filtered checks separately.")
+            qs = tns_resync.select_transients().filter(pk__gt=opts["after_pk"]).order_by("pk")
+            count = qs.count()
+            count = min(count, opts["max"] or count)
+            self.stderr.write(self.style.WARNING(
+                "WARNING: FULL TNS CATALOG CHECK. Up to %d objects, about %d object requests plus "
+                "spectra and retries, even in dry run. Batches of %d." % (count, count, size)))
+            if not opts["confirm_all"]:
+                raise CommandError("Review the scope and add --confirm-all to contact TNS.")
+        elif not any((names, since, until, _split(opts["status"]), opts["max"], opts["never_synced"])):
+            raise CommandError("Provide a selector or use --all with --confirm-all.")
         if (opts["missing_only"] or (opts["import_missing"] and not names)) and since is None:
             raise CommandError("--missing-only and --import-missing need --since (or --names).")
         try:
@@ -105,7 +173,7 @@ class Command(BaseCommand):
             if names:
                 # named objects we lack: imported with --import-missing, otherwise reported
                 missing = tns_resync.missing_names(names)
-                for name in missing:
+                for name in missing[:opts["max"]]:
                     if opts["import_missing"] or opts["missing_only"]:
                         report(guarded(tns_resync.resync_object, name, dry_run=dry_run, client=client,
                                        user=user, spectra=spectra, throttle=throttle))
@@ -120,15 +188,31 @@ class Command(BaseCommand):
                     report(guarded(tns_resync.resync_object, name, dry_run=dry_run, client=client, user=user,
                                    spectra=spectra, throttle=throttle))
             if not opts["missing_only"]:
-                qs = tns_resync.select_transients(
-                    names=names, statuses=_split(opts["status"]), since=since, until=until,
-                    never_synced=opts["never_synced"], skip_synced_days=opts["skip_synced_days"],
-                    limit=opts["max"])
-                transients = list(qs)
-                self.stdout.write("Re-sync: %d transients" % len(transients))
-                for transient in transients:
-                    report(guarded(tns_resync.resync_object, transient, dry_run=dry_run, client=client,
-                                   user=user, spectra=spectra, throttle=throttle, import_missing=False))
+                if not opts["all"]:
+                    qs = tns_resync.select_transients(
+                        names=names, statuses=_split(opts["status"]), since=since, until=until,
+                        never_synced=opts["never_synced"], skip_synced_days=opts["skip_synced_days"])
+                    if opts["max"]:
+                        qs = qs[:max(0, opts["max"] - sum(counts.values()))]
+                    count = qs.count()
+                self.stdout.write("Re-sync: %d transients" % count)
+                if opts["all"]:
+                    cursor = opts["after_pk"]
+                    remaining = count
+                    while remaining:
+                        batch = list(qs.filter(pk__gt=cursor)[:min(remaining, size)])
+                        if not batch:
+                            break
+                        for transient in batch:
+                            report(guarded(tns_resync.resync_object, transient, dry_run=dry_run, client=client,
+                                           user=user, spectra=spectra, throttle=throttle, import_missing=False))
+                        remaining -= len(batch)
+                        cursor = batch[-1].pk
+                        self.stdout.write("Batch complete. Resume this mode with --after-pk %d" % cursor)
+                else:
+                    for transient in qs.iterator(chunk_size=size):
+                        report(guarded(tns_resync.resync_object, transient, dry_run=dry_run, client=client,
+                                       user=user, spectra=spectra, throttle=throttle, import_missing=False))
         except tns_resync.ResyncError as exc:
             raise CommandError(str(exc)) from exc
 
