@@ -186,6 +186,13 @@ a 2xx body that already carries a final `status` completes the run at once (sync
 4xx/5xx or a transport error fails it with the response text. Runs still `running` after
 `timeout_seconds` are marked failed when the tab or status endpoint is next read.
 
+The queue allows twice the service timeout before a pending run expires. A timeout
+of 3600 seconds allows two hours in the queue and one hour after starting. Zero
+disables these expiry checks. The error identifies the phase. A queue timeout
+with zero attempts means the worker never started the analysis. Check worker
+availability before resubmitting. Adjust the individual analysis profile in admin.
+This does not change the webhook HTTP timeout or the worker stale-job threshold.
+
 When done, the service calls the callback (token as `Authorization: Bearer`, `X-Run-Token` or
 `"token"` in the body) either as JSON
 
