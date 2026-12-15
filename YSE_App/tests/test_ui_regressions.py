@@ -175,6 +175,8 @@ class PersonalDashboardPaginationTests(TestCase):
         other = self._add_second_panel()
         url = reverse('personaldashboard')
         self.addCleanup(set_script_prefix, get_script_prefix())
+        # The test client bypasses WSGIHandler's script-prefix setup.
+        set_script_prefix('/yse_test/')
         for defer in ('0', '1'):
             with self.subTest(defer=defer), mock.patch.dict(os.environ, {'YSE_PERSONAL_DASHBOARD_DEFER': defer}):
                 response = self.client.get(url, SCRIPT_NAME='/yse_test')
