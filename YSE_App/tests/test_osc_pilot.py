@@ -19,6 +19,22 @@ class PilotTests(SimpleTestCase):
             self.assertEqual(len(shown), 3000)
             self.assertTrue({0, 40, 51, n-1} <= {p.obs_date for p in shown})
 
+    def test_linear_reference_preserved_and_download_uses_magnitude(self):
+        from YSE_App.services.download_stream import snana_obs_line
+
+        raw = dict(time=80000, magnitude=15, fluxdensity=100, zeropoint=1e8, band='B')
+        point = osc._parse_phot_point(raw, [])
+        self.assertEqual(point['info']['zeropoint'], 1e8)
+        self.assertEqual(point['flux_zero_point'], 20)
+        self.assertIsNone(osc.magnitude_zero_point(15, 1e8, 10))
+        self.assertIsNone(osc.magnitude_zero_point(15, 1e8, None))
+        fields = dict(osc={'zeropoint': 1e8}, obs_date='2099-01-01T00:00:00Z', data_quality=[],
+                      flux=100, flux_zero_point=1e8, mag=15, mag_err=None, mag_sys='AB', band='Example - B')
+        line = snana_obs_line(fields, 'Example', 'Camera')
+        self.assertEqual(float(line.split()[3]), 1e5)
+        fields['osc']['limit'] = 'upper'
+        self.assertIsNone(snana_obs_line(fields, 'Example', 'Camera'))
+
     def test_labels(self):
         for band in ('U', 'u', 'R', 'r', 'I', 'i'):
             self.assertEqual(display_filter_label(band), band)

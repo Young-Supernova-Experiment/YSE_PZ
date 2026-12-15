@@ -191,6 +191,14 @@ def snana_obs_line(fields, telescope, instrument):
         data_quality = None
     else:
         data_quality = ','.join(d['data_quality'])
+    if d.get('osc'):
+        from .catalog_photometry import fluxcal
+
+        pair = fluxcal(d['mag'], d['mag_err'])
+        if not pair or d['osc'].get('limit'):
+            return None
+        return SNANA_LINEFMT % (mjd, d['band'].split(' - ')[-1], *pair, d['mag'], d['mag_err'] or 0,
+                                d['mag_sys'], telescope, instrument, data_quality)
     if d['flux'] and d['flux_zero_point'] and not d['mag']:
         flux_err = d['flux_err'] if d['flux_err'] else 0
         flux = d['flux'] * 10 ** (0.4 * (d['flux_zero_point'] - 27.5))
@@ -234,12 +242,12 @@ def snana_chunks(user, header, phot_sets):
         for row in serialized_rows(photdata.select_related('catalog_info', 'photometry').order_by('obs_date')):
             fields = row['fields']
             info = fields.get('osc', {})
-            if info and (info.get('limit') or fields['mag'] is None):
+            line = snana_obs_line(fields, telescope, instrument)
+            if info and line is None:
                 # Do not let SNANA readers fit limits or non-optical quantities as detections.
-                yield '# OSC ' + dumps(dict(info, mjd=date_to_mjd(fields['obs_date']), magnitude=fields['mag'],
+                yield '# OSC ' + dumps(dict(info, mjd=date_to_mjd(fields['obs_date']), magnitude=fields['mag'], band=fields['band'],
                                             telescope=telescope, instrument=instrument)) + '\n'
                 continue
-            line = snana_obs_line(row['fields'], telescope, instrument)
             if line is not None:
                 yield line
     yield "# END: \n"

@@ -2437,10 +2437,17 @@ def bulk_photometry_zip_response(user, transients, options=None):
                             continue
                     osc = d['fields'].get('osc')
                     if osc:
+                        from YSE_App.services.catalog_photometry import fluxcal
+
                         native.append(json.dumps(dict(osc, mjd=mjd, magnitude=d['fields']['mag'],
+                                                      telescope=telescope, instrument=instrument, band=d['fields']['band'],
                                                       mag_err=d['fields']['mag_err'])))
-                        if osc.get('limit') or d['fields']['mag'] is None:
-                            continue
+                        pair = fluxcal(d['fields']['mag'], d['fields']['mag_err'])
+                        if pair and not osc.get('limit'):
+                            content += linefmt % (
+                                mjd, d['fields']['band'].split(' - ')[-1], *pair, d['fields']['mag'],
+                                d['fields']['mag_err'] or 0, d['fields']['mag_sys'], telescope, instrument, data_quality)
+                        continue
                     if d['fields']['flux'] and d['fields']['flux_zero_point'] and not d['fields']['mag']:
                         if d['fields']['flux_err']: flux_err = d['fields']['flux_err']
                         else: flux_err = 0
