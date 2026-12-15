@@ -1055,3 +1055,8 @@ class OriginTests(SimpleTestCase):
         self.assertEqual([(s['telescope'], s['instrument']) for s in spectra], expected)
         self.assertEqual(spectra[0]['info']['instrument'], 'GMOS')
         self.assertTrue(spectra[3]['info']['extra']['yse_origin']['review'])
+
+    def test_gmos_upload_choices(self):
+        from YSE_App.forms import SpectrumUploadForm
+
+        self.assertTrue({'GMOS', 'GMOS-N', 'GMOS-S'}.issubset(SpectrumUploadForm.spec_instruments))
