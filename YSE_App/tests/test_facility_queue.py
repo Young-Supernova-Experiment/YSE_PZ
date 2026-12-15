@@ -12,6 +12,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from YSE_App.common.filter_display import FILTER_COLORS
 from YSE_App.data_ingest.Facility_Queue import FacilityPoll
 from YSE_App.facilities import FacilityError, FacilityUnreachable, FacilityValidationError, get_facility, registered_slugs
 from YSE_App.facilities import atlas as atlas_mod
@@ -449,8 +450,10 @@ class ATLASTests(_Base):
         req.refresh_from_db()
         self.assertEqual(req.state, FacilityRequest.STATE_COMPLETE)
         self.assertEqual(req.n_results, 2)
-        bands = sorted(TransientPhotData.objects.filter(photometry__transient=self.transient).values_list("band__name", flat=True))
-        self.assertEqual(bands, ["c", "o"])
+        bands = TransientPhotData.objects.filter(photometry__transient=self.transient).values_list(
+            "band__name", "band__disp_color"
+        )
+        self.assertEqual(dict(bands), {"c": FILTER_COLORS["c"], "o": FILTER_COLORS["o"]})
         self.assertEqual(TransientPhotData.objects.filter(photometry__transient=self.transient).first().photometry.instrument.name, "ATLAS")
         # queue full -> retried by the runner (FacilityUnreachable)
         other = self._request(self.alloc, {})

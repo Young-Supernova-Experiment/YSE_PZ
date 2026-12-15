@@ -171,7 +171,7 @@ INSTRUMENT_NAME_RULES = (
     (('uvot',), 'Swift'),
     (('gpc2',), 'PS2'),
     (('gpc1',), 'PS1'),
-    (('acam',), 'ATLAS'),
+    (('acam', 'atlas'), 'ATLAS'),
     (('sinistro',), 'LCO'),
     (('decam',), 'DECam'),
     (('sta1600',), 'SOAR'),

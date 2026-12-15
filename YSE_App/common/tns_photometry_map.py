@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
+from YSE_App.common.filter_display import FILTER_COLORS
+
 # Observation group of every photometry header written from a TNS report (#645), kept apart from the
 # survey's own (e.g. forced) photometry on the same transient.
 TNS_OBS_GROUP_NAME = "TNS"
@@ -161,6 +163,14 @@ def resolve_tns_photometry(
     )
 
 
+def _band_defaults(instrument_name, band_name, audit):
+    # The facility queue creates ATLAS c/o through both lookup paths (#981).
+    color = "#888888"
+    if instrument_name == "ATLAS" and band_name in ("c", "o"):
+        color = FILTER_COLORS[band_name]
+    return {"disp_color": color, "disp_symbol": "circle", **audit}
+
+
 def ensure_yse_photometry_stack(
     user,
     *,
@@ -212,11 +222,7 @@ def ensure_yse_photometry_stack(
     band, _ = PhotometricBand.objects.get_or_create(
         name=band_name,
         instrument=instrument,
-        defaults={
-            "disp_color": "#888888",
-            "disp_symbol": "circle",
-            **audit,
-        },
+        defaults=_band_defaults(instrument_name, band_name, audit),
     )
     return obs_group, instrument, band
 
@@ -264,10 +270,6 @@ def lookup_instrument_band(
         band, _ = PhotometricBand.objects.get_or_create(
             name=resolved.band,
             instrument=instrument,
-            defaults={
-                "disp_color": "#888888",
-                "disp_symbol": "circle",
-                **audit,
-            },
+            defaults=_band_defaults(resolved.instrument, resolved.band, audit),
         )
     return obs_group, instrument, band
