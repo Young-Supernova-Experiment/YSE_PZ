@@ -111,3 +111,12 @@ class ClassicalObservingDate(BaseModel):
 
 	def __str__(self):
 		return "%s - %s" % (self.resource.telescope.name, self.obs_date.strftime('%m/%d/%Y'))
+
+
+class RunDeputy(models.Model):
+    """Authority to edit one run's groups, independent of data sharing."""
+    resource = models.ForeignKey(ClassicalResource, related_name="run_deputies", on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+
+    class Meta:
+        unique_together = (("resource", "user"),)
