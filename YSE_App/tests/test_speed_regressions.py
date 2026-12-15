@@ -3,6 +3,7 @@
 Each test pins the property the fix bought (constant query count, no
 per-row SQL, one moon lookup per table, cached Explorer SQL) so a later
 refactor cannot silently bring the N+1 back.
+All users, names, addresses and data here are synthetic.
 """
 
 import datetime
@@ -302,6 +303,26 @@ class ObservingPagesQueryCountTests(TestCase):
             },
         )
         self.assertEqual(self._queries_for(url, 2), self._queries_for(url, 10))
+
+    def test_too_requests_keeps_rows_when_morning_twilight_is_masked(self):
+        import numpy as np
+        from astroplan import Observer
+        from astropy.time import Time
+        from django.core.cache import cache
+
+        from YSE_App.tests.deploy_checklist_helpers import iers_offline
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        url = reverse("too_requests", kwargs={
+            "telescope": self.too.telescope.name.replace(" ", "_"), "pi_name": "None",
+        })
+        missing = Time(np.ma.array(61000.0, mask=True), format="mjd")
+        with iers_offline(), mock.patch.object(Observer, "twilight_morning_astronomical", return_value=missing):
+            response = self.client.get(url)
+        self.assertContains(response, "<td>Unavailable</td>")
+        self.assertEqual(response.context["sunriseset"][3], "Unavailable")
+        self.assertContains(response, self.transients[0].name)
 
     def test_too_requests_query_count_is_flat_in_rows(self):
         from django.urls import reverse
@@ -725,6 +746,21 @@ class YseObservingNightTwilightTests(TestCase):
         night = twilight_times(self.ps1, "2026-03-15 00:00:00")
         for key in ("sunset", "night_start_12", "night_end_18", "sunrise", "moon_illum"):
             self.assertIn("<td>%s</td>" % night[key], first.content.decode())
+
+    def test_missing_sunrise_keeps_sunset_but_has_no_survey_window(self):
+        import numpy as np
+        from astroplan import Observer
+        from astropy.time import Time
+
+        from YSE_App.views import _ps1_survey_fields
+
+        missing = Time(np.ma.array(61000.0, mask=True), format="mjd")
+        with mock.patch.object(Observer, "sun_rise_time", return_value=missing):
+            response, _queries = self._get()
+        self.assertRegex(response.context["sunriseset"][0], r"^\d\d:\d\d$")
+        self.assertEqual(response.context["sunriseset"][5], "Unavailable")
+        self.assertFalse(response.context["survey_obs"].exists())
+        self.assertFalse(_ps1_survey_fields(self.ps1, "2026-03-15 00:00:00").exists())
 
     def test_cached_twilight_values_match_the_inline_astroplan_expressions(self):
         import astropy.units as u
