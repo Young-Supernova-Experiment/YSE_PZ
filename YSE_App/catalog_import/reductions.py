@@ -82,18 +82,39 @@ def mark(sets, sources, name=None):
                         frozenset([alert]), frozenset(['Transient Name Server'])}:
                     preferred = alert
                     role = 'preferred' if alert in labels(first, 'name') else 'alternate'
-            if name == 'SN2013dy' and _origin(first)[0] == 'kait':
-                primary = '2012MNRAS.425.1789S'
-                if {frozenset(labels(g, 'bibcode')) for g in (first, second)} == {
-                        frozenset([primary, '2019MNRAS.490.3882S']), frozenset(['2015MNRAS.452.4307P'])}:
-                    preferred = primary
-                    role = 'preferred' if primary in labels(first, 'bibcode') else 'alternate'
         info = points[key]['info']
         info['extra'] = dict(info.get('extra') or {}, yse_reduction={
             'role': role, 'year': year, 'other_year': other_year, 'dt_days': dt, 'matches': len(links)})
         if preferred:
             info['extra']['yse_reduction']['preferred_reference'] = preferred
-    return len(candidates) + _sdss(sets, sources)
+    marked = len(candidates)
+    if name == 'SN2013dy':
+        primary = '2012MNRAS.425.1789S'
+        repeated = '2015MNRAS.452.4307P'
+        series = [(g, labels(g, 'bibcode')) for g in sets if (_origin(g) or ('',))[0] == 'kait']
+        if any(refs == {primary, '2019MNRAS.490.3882S'} for g, refs in series):
+            for group, refs in series:
+                if refs == {primary, '2019MNRAS.490.3882S'}:
+                    group['preferred_reference'] = primary
+                elif refs != {repeated}:
+                    continue
+                alternate = refs == {repeated}
+                for p in group['points']:
+                    info = p['info']
+                    if info['upperlimit'] or info['lowerlimit'] or p['mag'] is None:
+                        continue
+                    extra = info.get('extra') or {}
+                    meta = extra.get('yse_reduction')
+                    if not meta and not alternate:
+                        continue
+                    # A series preference need not imply a matching epoch.
+                    if not meta:
+                        marked += 1
+                        meta = {'matches': 0}
+                    info['extra'] = dict(extra, yse_reduction=dict(
+                        meta, role='alternate' if alternate else 'preferred', preferred_reference=primary,
+                        year=2015 if alternate else 2012, other_year=2012 if alternate else 2015))
+    return marked + _sdss(sets, sources)
 
 
 SAKO = '2014arXiv1401.3317S'

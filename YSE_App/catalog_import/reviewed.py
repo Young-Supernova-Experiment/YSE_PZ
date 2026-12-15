@@ -30,6 +30,9 @@ def setup(t, i, papers, start, end, kind):
         return PAPER_PAIRS[t]
     if t == 'lco' and not i and papers == {'2017MNRAS.472.3437G'}:
         return CUMBRES
+    # Li et al. section 2.1, https://arxiv.org/pdf/1805.05810
+    if t == 'lco' and not i and papers == {'2018arXiv180505810L'} and start and end and 201410 <= start <= end <= 201411:
+        return 'LCOGT 1m', 'CCD Camera'
     if t == 'lco-1m' and i == 'sinistro':
         return 'LCOGT 1m', 'Sinistro'
     if not i and papers == {'2002AJ....124.2905S'}:

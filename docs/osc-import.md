@@ -640,7 +640,8 @@ Unverified bands remain unknown. Retain upper and lower limits.
 
 Run the instrument census again before importing. LCOGT is Las Cumbres.
 Generic network data, 1 m data and 2 m data retain distinct telescope labels.
-A bare LCO designation requires publication evidence. For 2016AJ....151...33G,
+A bare LCO designation requires publication evidence. Section 2.1 of
+https://arxiv.org/pdf/1805.05810 identifies the 1 m Las Cumbres CCD observations. For 2016AJ....151...33G,
 keep the CTIO 0.9 m detector unknown because both a photometer and CCD were used.
 Early Clay_Mag_2 spectra with MagE retain the Clay attribution through 2013.
 PTF and iPTF at P48 share CFH12k. P60 remains distinct.
@@ -649,7 +650,8 @@ Swift reductions stay visible. Swift optical and UV bands use uppercase.
 KAIT4 CLEAR becomes clear. Repeated measurements with the same source, epoch,
 setup, passband, magnitude and limit status are consolidated. A matched Gaia
 alert takes precedence over TNS. For SN2013dy prefer the KAIT series citing
-2012MNRAS.425.1789S and retain all its original citations. The alternate
+2012MNRAS.425.1789S and retain all its original citations. Hide the 2015 KAIT series by default,
+including unmatched detections with zero recorded matches. The alternate
 measurements remain available in the detailed table and exports.
 
 A complete filename date can replace a missing observation time. It has day

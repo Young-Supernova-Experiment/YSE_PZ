@@ -250,3 +250,18 @@ class ReviewDecisionsTests(SimpleTestCase):
         entry['discoverdate'][0]['source'] = '1,2'
         entry['photometry'][0]['magnitude'] = 20
         self.assertEqual(band(), 'Unknown')
+
+    def test_reviewed_series_preserves_unpaired_data_and_sources(self):
+        entry = {'sources': [dict(alias=str(j), bibcode=b) for j, b in enumerate(
+            ['2012MNRAS.425.1789S', '2019MNRAS.490.3882S', '2015MNRAS.452.4307P', '2018arXiv180505810L'], 1)],
+                 'photometry': [dict(time=56500, magnitude=16, telescope='KAIT4', source='1,2', band='V'),
+                                dict(time=56505, magnitude=17, instrument='KAIT', source='3', band='V'),
+                                dict(time=56507, magnitude=18, instrument='KAIT', source='3', band='V', upperlimit=True),
+                                dict(time=56960, magnitude=16, telescope='LCO', source='4', band='V')]}
+        a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
+        self.assertEqual(a['source_aliases'], ('1', '2'))
+        self.assertEqual(a['preferred_reference'], '2012MNRAS.425.1789S')
+        meta = b['points'][0]['info']['extra']['yse_reduction']
+        self.assertEqual((meta['role'], meta['matches']), ('alternate', 0))
+        self.assertIsNone(phot.reduction(b['points'][1]['info']['extra']))
+        self.assertEqual((c['telescope'], c['instrument']), ('LCOGT 1m', 'CCD Camera'))

@@ -620,7 +620,8 @@ class Writer:
             sources = self._sources_for(phot_set['source_aliases'], by_alias)
             header = TransientPhotometry.objects.create(
                 transient=transient, instrument=instrument, obs_group=self.obs_group(),
-                reference=self._reference(sources), **self.audit)
+                reference=('OSC: ' + phot_set['preferred_reference'] if phot_set.get('preferred_reference')
+                           else self._reference(sources)), **self.audit)
             header.groups.add(self.public_group())
             info = TransientPhotometryCatalogInfo.objects.create(photometry=header, entry=entry, **self.audit)
             info.sources.set(sources)
