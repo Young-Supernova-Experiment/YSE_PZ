@@ -79,6 +79,13 @@ class TransientPageV2Tests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response
 
+    def test_summary_controls_and_coordinate_lines(self):
+        for preview in (True, False):
+            response = self._get(preview=preview)
+            self.assertContains(response, 'class="atlasrequest"', count=1)
+            for kind in ("sexagesimal", "decimal", "galactic"):
+                self.assertContains(response, 'class="d-block yse-coord-%s"' % kind, count=1)
+
     def test_preview_off_renders_the_current_page(self):
         response = self._get(preview=False)
         self.assertTemplateUsed(response, "YSE_App/transient_detail.html")
