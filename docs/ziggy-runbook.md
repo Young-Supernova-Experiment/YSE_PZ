@@ -3062,11 +3062,50 @@ cd <STACK_DIR> && <STACK_PYTHON> manage.py https_urls
 ```
 **Expected:** `applied: N URLs rewritten, M left on http`; running it again prints `0 URLs rewritten`. yse\_test and yse\_experimental share one database, so run it once for both. No migration; modified dates are not touched.
 
-**(4) Hosts that still use http (recheck from Ziggy now and then).** `skyvision.caltech.edu` (refuses https) and `schedule.ztf.uw.edu` (certificate for another name) are used by the ZTF scheduler; `datastore.ipp.ifa.hawaii.edu` by the YSE forced-photometry cron. Test each:
-```bash
-for h in skyvision.caltech.edu schedule.ztf.uw.edu datastore.ipp.ifa.hawaii.edu; do echo $h; curl -sS -o /dev/null -w '%{http_code}\n' "https://$h/"; done
-```
-**Expected:** a three-digit code without a certificate error. If a host works, set it in `settings.ini` under `[ztf]` (`obs_summary_url`, `schedule_url`; the defaults are the http URLs) or, for the datastore, the `[yse] stamp` / `detectability` keys (the template now shows https; Ziggy's own `settings.ini` is not changed by the deploy).
+**(4) ZTF scheduler hosts.** Check the actual HTTPS resources before changing
+`[ztf]` settings `obs_summary_url` or `schedule_url`. For Pan-STARRS results
+follow the checks below.
+
+### Pan-STARRS result downloads
+
+Until configured, anonymous results still use the original HTTP store.
+A configured HTTPS store never falls back to HTTP.
+
+1. Ask the operator for the HTTPS base, including the path before the
+   two collections. Use one completed photometry job and one completed stamp
+   job with their actual FITS filenames. In Bash set the following locally.
+
+   ```bash
+   base='<HTTPS_RESULTS_BASE>'
+   phot='<PHOTOMETRY_JOB>'
+   stamp='<STAMP_JOB>'
+   phot_file='<PHOTOMETRY_FITS>'
+   stamp_file='<STAMP_FITS>'
+   ```
+
+2. Check the actual resources from the cron host. Do not supply credentials.
+   A certificate check or a response from the server root alone is insufficient.
+
+   ```bash
+   for path in "pstampresults/$phot/" "pstampresults/$phot/$phot_file" \
+               "yse-pstamp-results/$stamp/results.mdc" "yse-pstamp-results/$stamp/$stamp_file"
+   do
+       curl --proto '=https' --max-time 90 --silent --show-error --output /dev/null \
+          --write-out '%{http_code} %{size_download}\n' "${base%/}/$path"
+   done
+   ```
+
+   Expect four HTTP 200 responses with nonzero byte counts. Stop on a
+   redirect, TLS failure, missing result or access denial. Ask the provider
+   to confirm the final endpoint and the cron host's access.
+
+3. Once verified, add `PSTAMP_RESULTS_BASE = <HTTPS_RESULTS_BASE>` under
+   `[site_settings]` in the affected stack's `settings.ini`, or set
+   `YSE_PSTAMP_RESULTS_BASE` in the cron environment. The environment wins.
+   Do not copy another stack's settings. Confirm that the next scheduled
+   job retrieves both FITS products and processes the stamp manifest.
+   The existing `[yse]` stamp and detectability options do not select this base.
+
 `plpsipp1v.stsci.edu`, `antares.noao.edu` and `api.keplerscience.org` no longer resolve; the code now points at `ps1images.stsci.edu`, the ANTARES host `api.antares.noirlab.edu` and https for Kepler (`[main] kepler_api_endpoint` overrides it). If Ziggy's `settings.ini` has `antaresapi=http://antares.noao.edu/api`, replace it with the template's `https://api.antares.noirlab.edu/v1` and test one ANTARES cron run.
 
 <a id="staff-mfa"></a>
@@ -3800,6 +3839,7 @@ deployments to finish. Keep the checkout idle until verification.
 
 ## 6 · Changelog
 
+* 2026-12-14 v129, **Pan-STARRS result downloads** (#1077). Check all four resources over HTTPS before configuring the results base on each cron host.
 * 2026-12-14 v128, **Deployment branch recovery** (#1067). Check the active branch before each test deployment. Operators should follow the recovery steps above for a mismatch or detached HEAD before retrying.
 * 2026-11-30 v127, **nothing to run** (no migration, no package). OSC step 2.4/2.5: the dry run removes old reports before writing (`--report` appends), and `osc_report_summary` counts each entry once and says when a report holds more than one run; see `docs/osc-import.md`.
 * 2026-11-26 v126, **nothing to run** (no migration, no package). OSC step 3: `osc_report_summary --pilot` picks the pilot entries from the dry-run report, replacing the `<more entry names>` placeholder that the shell read as three names; see `docs/osc-import.md`.

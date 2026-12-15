@@ -71,6 +71,12 @@ PSTAMP_HTTPS_BASE = _str_setting(
 )
 
 
+# #1077: distinguish an unconfigured store from an invalid HTTPS override.
+PSTAMP_RESULTS_BASE = os.environ.get(
+    'YSE_PSTAMP_RESULTS_BASE', config.get('site_settings', 'PSTAMP_RESULTS_BASE', fallback=None),
+)
+
+
 def _list_setting(env_name, section, key):
     return [v.strip() for v in _str_setting(env_name, section, key).split(',') if v.strip()]
 
