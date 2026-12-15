@@ -66,6 +66,18 @@ class LocalBandpassTests(SimpleTestCase):
             self.assertAlmostEqual(band.maxwave(), last, delta=1, msg=name)
             self.assertAlmostEqual(band.wave_eff, eff, delta=150, msg=name)
 
+    def test_local_atlas_loaders_override_remote_ones(self):
+        from unittest.mock import patch
+        import sncosmo
+
+        with patch.object(sncosmo_bandpasses, "_registered", False), patch.object(sncosmo, "register_loader") as loader:
+            sncosmo_bandpasses.register()
+        atlas = [c for c in loader.call_args_list if c.args[1] in ("atlasc", "atlaso")]
+        self.assertEqual(len(atlas), 2)
+        for call in atlas:
+            self.assertTrue(call.kwargs["force"])
+            self.assertIs(call.args[2], sncosmo_bandpasses._load)
+
     def test_register_is_idempotent_and_resolves_goto(self):
         import sncosmo
 

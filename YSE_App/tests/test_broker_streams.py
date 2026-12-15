@@ -185,6 +185,7 @@ def lasair_router(calls):
 
 
 class LasairProviderTests(TestCase):
+    @override_settings(BROKERS_ENABLED=["lasair"])
     def test_unavailable_without_token_and_absent_from_enabled_providers(self):
         p = lasair_mod.LasairProvider()
         self.assertFalse(p.available())

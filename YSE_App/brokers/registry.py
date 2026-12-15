@@ -1,7 +1,7 @@
 """Provider registry keyed by broker slug (issue #273).
 
 Providers register at import time with :func:`register`; ``settings.BROKERS_ENABLED``
-(``[brokers] enabled`` in settings.ini, default: every shipped provider) decides
+(``[brokers] enabled`` in settings.ini, default excludes Fink and Lasair) decides
 which of them the UI, the API and the ingest job offer. Credentials come from an
 active ``EncryptedCredential`` with ``service=<slug>`` (#264) when one exists;
 providers that need none (Fink, ALeRCE, ANTARES public search) work without.
@@ -78,11 +78,11 @@ def provider_class(slug: str) -> Optional[Type[BrokerProvider]]:
 
 
 def enabled_slugs() -> List[str]:
-    """Slugs switched on in settings (``BROKERS_ENABLED``; None/empty = all registered)."""
+    """Slugs switched on in settings (``BROKERS_ENABLED``; empty excludes paused providers)."""
     configured = getattr(settings, "BROKERS_ENABLED", None)
     slugs = registered_slugs()
     if not configured:
-        return slugs
+        return [s for s in slugs if s not in ("lasair", "fink")]  # #1084, #1085
     wanted = [s.strip() for s in (configured.split(",") if isinstance(configured, str) else configured) if s and s.strip()]
     return [s for s in slugs if s in wanted]
 

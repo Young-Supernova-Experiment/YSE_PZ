@@ -1398,8 +1398,8 @@ GROUP_MEMBERS_PER_PAGE = config.getint('groups', 'MEMBERS_PER_PAGE', fallback=50
 # ---------------------------------------------------------------------------
 # Alert brokers (YSE_App.brokers; issues #272, #276). All keys optional, under
 # [brokers] in settings.ini; docs/brokers.md explains each one.
-# Comma-separated provider slugs to offer (empty = every shipped provider:
-# antares, fink, alerce). A provider whose client package is missing is listed
+# Comma-separated provider slugs to offer (empty excludes Fink and Lasair:
+# antares, alerce). A provider whose client package is missing is listed
 # as unavailable rather than erroring.
 BROKERS_ENABLED = [
     s.strip() for s in config.get('brokers', 'enabled', fallback='').split(',') if s.strip()
