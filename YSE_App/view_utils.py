@@ -1866,8 +1866,9 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
     panels = _native_panels(phot_rows, plot_width)
     phot_rows = _downsample_phot_rows_for_display([
         p for p in phot_rows if (p.mag is not None or p.flux is not None)
+        and (not getattr(p, 'catalog_info', None) or catalog_phot.threshold(p.mag, 27.5) is not None)
         and (not catalog_phot.direction(getattr(p, 'catalog_info', None))
-             or catalog_phot.threshold(p.mag, getattr(p, 'catalog_info', None).zeropoint) is not None)])
+             or catalog_phot.limit_flux(p) is not None)])
     directions = []
     mjd, date, magsys, flux, fluxerr = (np.array([]) for _ in range(5))
     band, bandstr, bandcolor, bandsym, data_quality = (np.array([]) for _ in range(5))

@@ -44,6 +44,21 @@ def threshold(magnitude, zero_point):
     return flux if math.isfinite(flux) and flux > 0 else None
 
 
+def limit_flux(p):
+    from YSE_App.catalog_import.osc import magnitude_zero_point
+
+    info = p.catalog_info
+    return threshold(p.mag, magnitude_zero_point(p.mag, info.zeropoint, info.fluxdensity))
+
+
+def fluxcal(mag, mag_err):
+    """OSC supplies magnitudes even when the native reference is in linear units."""
+    value = threshold(mag, 27.5)
+    if value is None:
+        return None
+    return value, 0.4 * math.log(10) * value * (mag_err or 0)
+
+
 def native_values(info):
     if info:
         for key in ('fluxdensity', 'flux', 'unabsorbedflux', 'countrate', 'luminosity'):
@@ -62,7 +77,7 @@ def export_values(p):
         values['reference'] = p.photometry.reference
     if direction(info):
         values['limit'] = direction(info)
-        flux = threshold(p.mag, info.zeropoint)
+        flux = limit_flux(p)
         if flux is not None:
             values['flux_limit'] = flux
             values['fluxcal_limit'] = threshold(p.mag, 27.5)

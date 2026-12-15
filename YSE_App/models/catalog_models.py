@@ -245,6 +245,13 @@ class TransientPhotDataCatalogInfo(models.Model):
 
     extra = JSONTextField(null=True)
 
+    @property
+    def u_unabsorbedflux(self):
+        """OSC normally shares the X-ray flux unit. Preserve an explicit override."""
+        extra = self.extra if isinstance(self.extra, dict) else {}
+        unit = extra.get('u_unabsorbedflux')
+        return unit.strip() if isinstance(unit, str) and unit.strip() else self.u_flux
+
 
 class TransientSpectrumCatalogInfo(BaseModel):
     """The catalogue fields of one spectrum that ``TransientSpectrum`` has no column for."""

@@ -401,6 +401,19 @@ def point_kind(point: dict) -> str:
     return 'other'
 
 
+def magnitude_zero_point(mag, zero_point, density):
+    """Accept a large linear reference only when the reported density confirms its scale."""
+    if zero_point is None or not math.isfinite(zero_point):
+        return None
+    if abs(zero_point) <= 100:
+        return zero_point
+    if zero_point > 0 and mag is not None and density is not None and density > 0:
+        zp = 2.5 * math.log10(zero_point)
+        if abs(zp - 2.5 * math.log10(density) - mag) <= 0.01:
+            return zp
+    return None
+
+
 def _parse_phot_point(raw: dict, warnings: List[str]) -> Optional[dict]:
     mjd, start, end, unit = _time_fields(raw)
     if mjd is None or mjd < MIN_MJD:
@@ -446,12 +459,13 @@ def _parse_phot_point(raw: dict, warnings: List[str]) -> Optional[dict]:
     info['e_magnitude'] = e_mag if limit else None
     # Optical flux densities and count rates with a zero point are YSE's flux / zero-point pair
     # (mag = -2.5 log10(flux) + zp); the light curve then draws their limits too.
-    if mag is not None and info['zeropoint'] is not None:
+    zp = magnitude_zero_point(mag, info['zeropoint'], info['fluxdensity'])
+    if mag is not None and zp is not None:
         for value_key, err_key in (('fluxdensity', 'e_fluxdensity'), ('countrate', 'e_countrate')):
             if info[value_key] is not None:
                 point['flux'] = info[value_key]
                 point['flux_err'] = info[err_key]
-                point['flux_zero_point'] = info['zeropoint']
+                point['flux_zero_point'] = zp
                 break
     known = set(PHOT_INFO_FLOAT_FIELDS + PHOT_INFO_TEXT_FIELDS + PHOT_INFO_BOOL_FIELDS + PHOT_SPECIAL_FIELDS)
     extra = {k: v for k, v in raw.items() if k not in known}
