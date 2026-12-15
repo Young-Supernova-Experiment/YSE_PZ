@@ -1027,5 +1027,18 @@ class OriginTests(SimpleTestCase):
             data['photometry'].append(dict(time=57300, source=s, telescope='LCO', magnitude=20))
         data['photometry'].append(dict(time=53300, source='1', telescope='By eye', magnitude=20))
         self.assertEqual([(g['telescope'], g['instrument']) for g in osc.parse_entry('Synthetic', data)['photometry_sets']],
-                         [('Swope', 'SITe3'), ('LCO-duPont', 'WIRC'), (None, None),
+                         [('Swope', 'SITe3'), ('du Pont', 'WIRC'), (None, None),
                           ('LCOGT 1m', 'Unknown'), ('LCO', None), ('By eye', None)])
+
+    def test_existing_publication_targets(self):
+        data = {'sources': [{'alias': '1', 'name': 'OGLE-IV Transient Detection System'},
+                            {'alias': '2', 'bibcode': '2018arXiv180400025B'}],
+                'photometry': [dict(time=57300, source='1', band='I', magnitude=20),
+                               dict(time=57300, source='2', telescope='Mag', magnitude=20),
+                               dict(time=57300, source='2', telescope='MDM', magnitude=20)]}
+        expected = [('1.3 m OGLE Warsaw Telescope', 'OGLE-IV Cam'),
+                    ('Magellan-Baade', 'Unknown'), ('MDM-2.4', 'Unknown')]
+        self.assertEqual(instruments.census([('Synthetic', data)]),
+                         Counter(('photometry', t, i) for t, i in expected))
+        rules = instruments.Rules.load()
+        self.assertEqual([rules.rule_target(*pair)[:2] for pair in expected], expected)
