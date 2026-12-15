@@ -40,7 +40,13 @@ def read(path):
     with open(path, encoding='utf-8') as handle:
         rows = json.load(handle)
     for row in rows.values():
-        if (row['source'] not in ('NED', 'TNS', 'SIMBAD') or not 0 <= row['ra'] < 360
+        if row['source'] in ('SDSS fiber', 'survey') and not row.get('reference'):
+            raise ValueError('Missing OSC coordinate reference')
+        if row['source'] == 'SDSS fiber' and (row.get('approximate') is not True or not row.get('note')
+                                               or not all(type(row.get(k)) is int and row[k] > 0
+                                                          for k in ('plate', 'mjd', 'fiber'))):
+            raise ValueError('SDSS fiber positions require an aperture note and plate, MJD and fiber ID')
+        if (row['source'] not in ('NED', 'TNS', 'SIMBAD', 'SDSS fiber', 'survey') or not 0 <= row['ra'] < 360
                 or not -90 <= row['dec'] <= 90 or not math.isfinite(row['ra'])):
             raise ValueError('Invalid OSC coordinate supplement')
     return rows
@@ -50,6 +56,10 @@ def supplement(plan, positions):
     t = plan['transient']
     row = positions.get(plan['entry_name'])
     if row and t['ra'] is None and t['dec'] is None:
+        if row['source'] == 'SDSS fiber':
+            code = (row['plate'], row['mjd'], row['fiber'])
+            if not any(fiber_key(s['info'].get('filename')) == code for s in plan.get('spectra', [])):
+                raise ValueError('SDSS fiber does not match any source spectrum')
         t.update(ra=row['ra'], dec=row['dec'])
         plan['extra'] = dict(plan.get('extra') or {}, yse_position=row)
 
@@ -77,3 +87,39 @@ def collect(names, cache_path, client, objects):
             if hit:
                 selected[name] = hit
     return selected
+
+
+def fiber_key(filename):
+    match = re.fullmatch(r'(?:GM13|G15)_(\d+)_(\d{5})_(\d+)\.dat', filename or '', re.I)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def fiber_position(filename, header, reference):
+    """Use SDSS PLUG_RA and PLUG_DEC only. RA and DEC describe the plate pointing."""
+    code = fiber_key(filename)
+    if not code or not reference:
+        return None
+    try:
+        if tuple(int(header[k]) for k in ('PLATEID', 'MJD', 'FIBERID')) != code:
+            return None
+        ra, dec = float(header['PLUG_RA']), float(header['PLUG_DEC'])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not (0 <= ra < 360 and -90 <= dec <= 90):
+        return None
+    return dict(source='SDSS fiber', reference=reference, plate=code[0], mjd=code[1], fiber=code[2],
+                ra=ra, dec=dec, approximate=True,
+                note='Approximate position from the SDSS fiber center. The transient was detected in a galaxy spectrum.')
+
+
+def approximate(record):
+    return bool(((record or {}).get('yse_position') or {}).get('approximate'))
+
+
+def position_note(transient):
+    for extra in transient.catalog_entries.filter(catalog='OSC', created_transient=True).values_list('extra', flat=True):
+        if approximate(extra):
+            row = extra['yse_position']
+            if (row['ra'], row['dec']) == (transient.ra, transient.dec):
+                return row.get('note')
+    return None

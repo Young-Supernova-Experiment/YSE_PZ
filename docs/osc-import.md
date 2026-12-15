@@ -548,6 +548,22 @@ Without `--tns-file`, `osc_tns_check` asks the TNS API one object at a time, one
 Other `import_osc` options: `--limit N`, `--no-spectra`, `--no-tns`, `--match-radius`,
 `--phot-tolerance`, `--spec-tolerance`, `--status`.
 
+## Reviewed SDSS data (#1142, #1143)
+
+For matching OSC SDSS rows with the same MJD, case-sensitive filter, band set and magnitude
+system, the Sako release supersedes the earlier Holtzman or Dilday measurement. This includes
+limits and changes between detections and limits. Only a unique pair with the reviewed references
+qualifies. Keep both observations. The earlier row has the alternate reduction flag and is omitted
+from normal plots and photometry statistics. The detailed table and download include both.
+
+An SDSS spectrum identified by plate, MJD and fiber can take a reviewed position from PLUG_RA
+and PLUG_DEC in its matching FITS header. Use the fiber_position helper in
+/data/yse_pz/YSE_PZ_experimental/YSE_App/catalog_import/positions.py to create an entry for
+the coordinate supplement. Include the FITS reference. Never substitute plate RA and DEC.
+The position note stays in CatalogEntry.extra and appears on the transient page for new objects.
+OSC position matching and TNS cone searches skip approximate fiber positions. Exact name matching
+remains available. A reviewed survey position needs a reference. Hold ambiguous identities for review.
+
 ## Pilot checks after #1102–#1114
 
 Use the stack variables above. Run 2.2 again and compare the plan before approving 2.3.

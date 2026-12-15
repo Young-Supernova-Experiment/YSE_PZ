@@ -733,6 +733,25 @@ class OSCTNSCheckTests(TestCase):
         self.transient = Transient.objects.get(name='EX99abc')
         self.reply = {'objname': '2099aaa', 'radeg': 150.0001, 'decdeg': -30.5001, 'object_type': {'name': 'SN Ia'}}
 
+    def test_fiber_position_never_used_for_cone_or_import_match(self):
+        from YSE_App.catalog_import import positions
+        from YSE_App.catalog_import.osc_writer import match_transient
+
+        current = CatalogEntry.objects.get()
+        plan = osc.parse_entry('OtherSynthetic', entry(alias=[]))
+        plan['transient'].update(ra=self.transient.ra, dec=self.transient.dec, iau_names=[], aliases=[])
+        self.assertEqual(match_transient(plan)[0], self.transient)
+        plan['extra'] = {'yse_position': {'approximate': True, 'note': 'fiber',
+                                          'ra': self.transient.ra, 'dec': self.transient.dec}}
+        self.assertIsNone(match_transient(plan)[0])
+        current.extra = plan['extra']
+        current.save(update_fields=['extra'])
+        self.assertEqual(positions.position_note(self.transient), 'fiber')
+        plan['extra'] = None
+        self.assertIsNone(match_transient(plan)[0])
+        self.assertIsNone(osc_tns._lookup(current, None, None)[0])
+        self.assertIsNone(osc_tns._lookup_bulk(current, tns_public.PublicObjects([]))[0])
+
     def test_cone_search_hit_renames_and_takes_tns_values(self):
         client = FakeTNS({'2099aaa': self.reply}, cone=['2099aaa'])
         osc_tns.run(dry_run=True, client=client, interval=0)
