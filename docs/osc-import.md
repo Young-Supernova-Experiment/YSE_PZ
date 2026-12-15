@@ -8,6 +8,10 @@ format is the Open Astronomy Catalog schema, <https://github.com/astrocatalogs/s
 Code: `YSE_App/catalog_import/` (`osc.py` parser, `osc_writer.py` database writer,
 `osc_fetch.py` file finder), `YSE_App/models/catalog_models.py`, `manage.py import_osc`.
 
+## Historical source numbers
+
+The original OSC inputs at https://github.com/astrocatalogs/sne-internal/tree/e5ea1d31ccd2337474e95441ebca2fd1efc77242 identify source 2 as the discovery-date reference for SN185A and SN393A and the visual photometry reference for SN1006A and SN1604A. The combined catalog renumbered these sources and reused the numbers. The parser resolves these four pairs before matching and writing. A changed pair or an unfamiliar collision raises an error for review.
+
 ## Where each part of an entry goes
 
 The OSC keeps every value with its sources (several redshifts, types, host names, ...). YSE
