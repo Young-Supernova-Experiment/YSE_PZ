@@ -77,6 +77,7 @@ changed by hand. An entry is imported in steps:
 alias row naming a YSE instrument, decided in this order:
 1. the first matching rule in `catalog_import/osc_instruments.json`. These are Ryan's mappings
    (2026-11-16):
+   - Sánchez and Sanchez with no instrument -> Carlos Sánchez Telescope/Unknown (#1096). A named camera keeps its own mapping.
    - SDSS -> SDSS/SDSS; PS1 and Pan-STARRS1 -> the existing GPC1; Pan-STARRS2 -> GPC2;
    - Catalina Schmidt -> CSS/CSS; every Gaia string -> Gaia/Gaia;
    - kaitN -> KAIT/KAITN; P48 and p48 -> P48/P48; PTF48 (and P48 with CFH12k) -> P48/PTF;

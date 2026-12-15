@@ -339,6 +339,8 @@ class InstrumentRulesTests(SimpleTestCase):
     def test_rules(self):
         rules = instruments.Rules.load()
         expected = {
+            ('Sánchez', ''): ('Carlos Sánchez Telescope', 'Unknown'),
+            ('Sanchez', ''): ('Carlos Sánchez Telescope', 'Unknown'),
             ('SDSS', ''): ('SDSS', 'SDSS'), ('PS1', ''): ('PS1', 'GPC1'), ('Pan-STARRS1', 'GPC'): ('PS1', 'GPC1'),
             ('Pan-STARRS2', ''): ('PS2', 'GPC2'), ('Catalina Schmidt', ''): ('CSS', 'CSS'),
             ('GAIA', 'Astrometric'): ('Gaia', 'Gaia'), ('kait2', ''): ('KAIT', 'KAIT2'),
@@ -358,6 +360,7 @@ class InstrumentRulesTests(SimpleTestCase):
 
     def test_automatic(self):
         rules = instruments.Rules.load()
+        self.assertIsNone(rules.rule_target('Sánchez', 'ExampleCam'))
         self.assertIsNone(rules.rule_target('NTT', 'EFOSC'))
         self.assertEqual(rules.auto_target('NTT', 'EFOSC')[:2], ('NTT', 'EFOSC'))
         self.assertEqual(rules.auto_target('CTIO 4m', '')[:2], ('CTIO 4m', 'CTIO 4m'))

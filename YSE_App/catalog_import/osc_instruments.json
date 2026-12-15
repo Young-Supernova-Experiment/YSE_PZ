@@ -8,6 +8,7 @@
     {"telescope": "(ps2|pan-?starrs ?2)", "existing": "GPC2", "target_telescope": "PS2", "target_instrument": "GPC2"},
     {"telescope": "(ps1|pan-?starrs ?1?)", "existing": "GPC1", "target_telescope": "PS1", "target_instrument": "GPC1"},
     {"telescope": "", "instrument": "(ps1|pan-?starrs ?1|gpc1?)", "existing": "GPC1", "target_telescope": "PS1", "target_instrument": "GPC1"},
+    {"telescope": "s[aá]nchez", "instrument": "", "target_telescope": "Carlos Sánchez Telescope", "target_instrument": "Unknown"},
     {"telescope": "(sdss|sloan)", "instrument": "(|sdss)", "target_telescope": "SDSS", "target_instrument": "SDSS"},
     {"telescope": "(catalina schmidt|catalina|css)", "target_telescope": "CSS", "target_instrument": "CSS"},
     {"any": "ptf48", "target_telescope": "P48", "target_instrument": "PTF"},
