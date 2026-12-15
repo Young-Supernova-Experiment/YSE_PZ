@@ -975,6 +975,23 @@ The deploy also adds `manage.py host_redshifts` (the backfill, dry run by defaul
 
 **Before any `--apply`:** a host redshift that someone entered by hand and that must stay should be marked as an override first (`<PYTHON> manage.py redshift_override --host <id> --z <z>`). Older rows have no source, so NED and DESI rank above them.
 
+**Targeted and full TNS checks** (#1086). Run one command at a time in the service environment.
+Preview contacts TNS but writes nothing. Named checks skip recent syncs by default.
+
+```bash
+<PYTHON> manage.py tns_resync --names 2026aaa,2026aab --skip-synced-days 0
+<PYTHON> manage.py tns_resync --names-file <ABSOLUTE_NAMES_FILE>
+<PYTHON> manage.py tns_resync --name-range 2026aaa-2026aba
+<PYTHON> manage.py tns_resync --all
+<PYTHON> manage.py tns_resync --all --confirm-all --chunk-size 50 --max 50
+```
+
+**Warning** Full mode includes recently synced local TNS targets. The unconfirmed command must stop after the estimate.
+Check the first 50 and request totals before increasing or removing the cap. Add `--apply` to write, starting from the beginning after a preview.
+Resume the same mode with `--after-pk` from the last complete batch. Review errors separately.
+The names file accepts one target per line, ignores blank and comment lines and resolves aliases.
+Use `--import-missing` explicitly for new objects.
+
 **Backfill, per database (both test stacks share one), dry run first:**
 
 ```bash
@@ -3839,6 +3856,7 @@ deployments to finish. Keep the checkout idle until verification.
 
 ## 6 · Changelog
 
+* 2026-12-14 v131, **TNS selections** (#1086). Optional. Use the guarded examples in the TNS backfill section.
 * 2026-12-14 v130, **Production recovery** (#1081–#1085). Run `<PROD_PYTHON> /data/yse_pz/YSE_PZ/manage.py brokers --all` under the service environment. Expect Fink and Lasair disabled. If an explicit list includes them, remove just those slugs from the existing nonempty list and pause corresponding stream services. Reload web and job workers and repeat the check. Restore individual slugs explicitly only after a controlled successful lookup. For SALT, refit one failed ATLAS target and verify c/o bands and fit status before any further retries. Check both Summary layouts and a new inbox notification.
 
 * 2026-12-14 v129, **Pan-STARRS result downloads** (#1077). Check all four resources over HTTPS before configuring the results base on each cron host.
