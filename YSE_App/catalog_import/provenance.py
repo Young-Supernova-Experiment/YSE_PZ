@@ -3,7 +3,7 @@ import re
 
 from . import osc
 
-NORTH = ('Gemini North', 'GMOS')
+NORTH = ('Gemini North', 'GMOS-N')
 SOUTH = ('Gemini South', 'GMOS-S')
 GEMINI = ('Gemini', 'GMOS')
 SEDM = ('P60', 'SED-Machine')
@@ -62,10 +62,12 @@ def _camera(t, i, dec):
         return CSP['ntt_em']
     if t in ('p48', 'palomar 48-in', 'palomar 48') and i in ('cfh12k', 'ztf', 'ztf-cam'):
         return PTF if i == 'cfh12k' else ('P48', 'ZTF-Cam')
+    if i == 'gmosimaging' and t in ('gemininorth', 'geminisouth'):
+        return NORTH if t == 'gemininorth' else SOUTH
     if i in ('gmos', 'gmos-n', 'gmos-s'):
-        if t in ('gemini-n', 'gemini north', 'gemini-north') and i != 'gmos-s':
+        if t in ('gemini-n', 'gemini north', 'gemini-north', 'gemini n', 'gemininorth') and i != 'gmos-s':
             return NORTH
-        if t in ('gemini-s', 'gemini south', 'gemini-south') and i != 'gmos-n':
+        if t in ('gemini-s', 'gemini south', 'gemini-south', 'gemini s', 'geminisouth') and i != 'gmos-n':
             return SOUTH
         if t in ('', 'gemini'):
             if i != 'gmos':
@@ -155,7 +157,7 @@ class Origins:
             if (pair == ('P200', 'DBSP') and '1975ApJ...200..574K' in papers
                     and papers <= {'1975ApJ...200..574K', '2012PASP..124..668Y'}
                     and filename.endswith('-hale.flm') and start and end and 197201 <= start <= end <= 197312):
-                return record(HALE, 'pre-DBSP Hale spectrum, verify multichannel attribution', True)
+                return record(HALE, 'reviewed pre-DBSP Hale multichannel spectrum')
 
         if pair in WINDOWS:
             first, last = WINDOWS[pair]

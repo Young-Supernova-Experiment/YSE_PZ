@@ -82,15 +82,14 @@ not block insertion of an unmatched observation or change previously imported da
 
 - Use the observed date range, never a discovery fallback. The initial operating windows cover
   DBSP, EMMI, P48 CFH12k and ZTF-Cam, and GMOS. Out-of-range cameras become Unknown.
-  The proposed Hale multichannel attribution requires a matching paper, filename and date
-  and still needs review. See https://sites.astro.caltech.edu/research/coo/info/dbspUpgrade2011.pdf
+  The reviewed Hale multichannel attribution requires a matching paper, filename and date. See https://sites.astro.caltech.edu/research/coo/info/dbspUpgrade2011.pdf
   and https://adsabs.harvard.edu/pdf/1975ApJ...200..574K
 - CSP short codes and filename tokens are scoped to their publications. Check the instrument table
   at https://iopscience.iop.org/article/10.1088/0004-637X/773/1/53/pdf
   and https://www.eso.org/sci/facilities/lasilla/instruments/efosc/History.html
 - Photometry uses the cited campaign, date and available band or observatory evidence for
   CSP, OGLE-IV, PTF and the facilities in https://arxiv.org/pdf/1804.00025
-- P60 SEDM joins SED-Machine. Explicit Gemini sites win. Generic GMOS stays generic
+- P60 SEDM joins SED-Machine. Explicit Gemini sites win. Use GMOS-N at Gemini North, GMOS-S at Gemini South and GMOS when unspecified. Generic GMOS stays generic
   at both boundaries and between them, going North above +40 degrees and South below
   −40 degrees. See https://nsf-noirlab.gitlab.io/csdc/usngo/gmos-cookbook/
 

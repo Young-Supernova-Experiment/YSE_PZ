@@ -976,7 +976,7 @@ class ReportSummaryTests(SimpleTestCase):
 class OriginTests(SimpleTestCase):
     def test_sites_and_spellings(self):
         for dec, tel, camera in [
-                ('+40:00:01', 'Gemini North', 'GMOS'), ('-40:00:01', 'Gemini South', 'GMOS-S'),
+                ('+40:00:01', 'Gemini North', 'GMOS-N'), ('-40:00:01', 'Gemini South', 'GMOS-S'),
                 ('40', 'Gemini', 'GMOS'), ('-40', 'Gemini', 'GMOS'), ('91', 'Gemini', 'GMOS'),
                 ('unknown', 'Gemini', 'GMOS')]:
             data = {'dec': [{'value': dec}], 'photometry': [
@@ -985,7 +985,7 @@ class OriginTests(SimpleTestCase):
                 dict(telescope='P60', instrument='SEDM', time=59000, magnitude=19),
                 dict(instrument='P60 - SED-Machine', time=59001, magnitude=19)]}
             groups = osc.parse_entry('Synthetic', data)['photometry_sets']
-            expected = Counter([('photometry', tel, camera), ('photometry', 'Gemini North', 'GMOS'),
+            expected = Counter([('photometry', tel, camera), ('photometry', 'Gemini North', 'GMOS-N'),
                                 ('photometry', 'P60', 'SED-Machine'), ('photometry', 'P60', 'SED-Machine')])
             self.assertEqual(instruments.census([('Synthetic', data)]), expected)
             self.assertEqual(Counter(('photometry', g['telescope'], g['instrument'])
@@ -1014,7 +1014,8 @@ class OriginTests(SimpleTestCase):
                          [(t, i) for *_, t, i in rows])
         self.assertEqual(instruments.census([('Synthetic', data)]),
                          Counter(('spectra', t or '', i or '') for *_, t, i in rows))
-        for index in (3, 4, 7, 8, 9, 11):
+        self.assertFalse(plan['spectra'][7]['info']['extra']['yse_origin']['review'])
+        for index in (3, 4, 8, 9, 11):
             self.assertTrue(plan['spectra'][index]['info']['extra']['yse_origin']['review'])
         self.assertEqual(plan['spectra'][7]['info']['instrument'], 'P200 - DBSP')
 
@@ -1042,3 +1043,20 @@ class OriginTests(SimpleTestCase):
                          Counter(('photometry', t, i) for t, i in expected))
         rules = instruments.Rules.load()
         self.assertEqual([rules.rule_target(*pair)[:2] for pair in expected], expected)
+
+    def test_explicit_gmos_sites(self):
+        data = {'spectra': [dict(telescope=t, instrument=i, time=57000, data=[[4000, 1], [4100, 2]])
+                            for t, i in [('Gemini North', 'GMOS'), ('Gemini', 'GMOS-N'),
+                                         ('GeminiSouth', 'GMOSImaging'), ('Gemini-S', 'GMOS-N'),
+                                         ('Gemini', 'GMOS')]]}
+        expected = [('Gemini North', 'GMOS-N'), ('Gemini North', 'GMOS-N'), ('Gemini South', 'GMOS-S'),
+                    (None, None), ('Gemini', 'GMOS')]
+        spectra = osc.parse_entry('Synthetic', data)['spectra']
+        self.assertEqual([(s['telescope'], s['instrument']) for s in spectra], expected)
+        self.assertEqual(spectra[0]['info']['instrument'], 'GMOS')
+        self.assertTrue(spectra[3]['info']['extra']['yse_origin']['review'])
+
+    def test_gmos_upload_choices(self):
+        from YSE_App.forms import SpectrumUploadForm
+
+        self.assertTrue({'GMOS', 'GMOS-N', 'GMOS-S'}.issubset(SpectrumUploadForm.spec_instruments))
