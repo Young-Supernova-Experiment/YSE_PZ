@@ -196,16 +196,27 @@ class PlanRow(NamedTuple):
     instrument: str
     rows: int
     kinds: Tuple[str, ...]
-    action: str               # use | create | unknown
+    action: str               # use | create | review | unknown
     target: Optional[Target]
     yse_instrument: object    # the Instrument to use (action ``use``), else None
 
 
-def _find_instrument(telescope_name: str, instrument_name: str):
+def _target_matches(telescope_name: str, instrument_name: str):
     from YSE_App.models import Instrument
 
     qs = Instrument.objects.filter(name__iexact=instrument_name, telescope__name__iexact=telescope_name)
-    return qs.first() if qs.count() == 1 else None
+    return list(qs.select_related("telescope")[:2])
+
+
+def _header_camera(target):
+    """Legacy P48 bands can be split across two cameras with the same name (#1126)."""
+    if (_norm(target.telescope), _norm(target.instrument)) != ('p48', 'cfh12k'):
+        return None
+    from YSE_App.models import Instrument, TransientPhotometry
+
+    cameras = Instrument.objects.filter(telescope__name__iexact=target.telescope, name__iexact=target.instrument)
+    used = list(cameras.filter(pk__in=TransientPhotometry.objects.values('instrument_id'))[:2])
+    return used[0] if len(used) == 1 else None
 
 
 def _unique_instrument(name: str):
@@ -216,7 +227,7 @@ def _unique_instrument(name: str):
 
 
 def plan(counts: Counter, rules: Rules) -> List[PlanRow]:
-    """What each catalogue string pair resolves to: an existing instrument, a new one, or Unknown.
+    """Resolve each pair to an existing or new instrument, Unknown, or duplicate review.
 
     ``counts`` is :func:`census` output. Reads the database only.
     """
@@ -229,20 +240,26 @@ def plan(counts: Counter, rules: Rules) -> List[PlanRow]:
     out = []
     for (tel, inst), (n, kinds) in sorted(pairs.items(), key=lambda item: -item[1][0]):
         target = rules.rule_target(tel, inst)
-        found = None
         if target is not None:
-            found = (_unique_instrument(target.existing) if target.existing else None) or \
-                _find_instrument(target.telescope, target.instrument)
+            found = _unique_instrument(target.existing) if target.existing else None
         else:
-            target = rules.auto_target(tel, inst)   # None: empty or meaningless strings stay Unknown
-            if target is not None:
-                found = resolver._lookup(tel, inst, None) or _find_instrument(target.telescope, target.instrument)
-        if found is not None:
-            action = 'use'
-        elif target is not None:
-            action = 'create'
-        else:
-            action = 'unknown'
+            target = rules.auto_target(tel, inst)
+            found = resolver._lookup(tel, inst, None) if target else None
+        action = 'unknown'
+        if target is not None:
+            matches = [] if found else _target_matches(target.telescope, target.instrument)
+            if len(matches) > 1:
+                # Preserve a reviewed alias. Otherwise only P48 has a documented tie-break.
+                prior = resolver._lookup(tel, inst, None)
+                if prior and (_norm(prior.telescope.name), _norm(prior.name)) == (
+                        _norm(target.telescope), _norm(target.instrument)):
+                    found = prior
+                if found is None:
+                    found = _header_camera(target)
+                action = 'use' if found else 'review'
+            else:
+                found = found or (matches[0] if matches else None)
+                action = 'use' if found else 'create'
         out.append(PlanRow(tel, inst, n, tuple(sorted(kinds)), action, target, found))
     return out
 
@@ -250,6 +267,8 @@ def plan(counts: Counter, rules: Rules) -> List[PlanRow]:
 def describe(row: PlanRow) -> str:
     if row.action == 'use':
         what = 'use %s / %s' % (row.yse_instrument.telescope.name, row.yse_instrument.name)
+    elif row.action == 'review':
+        what = 'review duplicate %s / %s' % (row.target.telescope, row.target.instrument)
     elif row.action == 'create':
         what = 'create %s / %s (%s)' % (row.target.telescope, row.target.instrument, row.target.how)
     else:
@@ -266,12 +285,21 @@ def apply_plan(rows: Iterable[PlanRow], user, *, catalog: str = 'OSC') -> Dict[s
     created: Dict[Tuple[str, str], object] = {}
     counts = Counter()
     for row in rows:
+        if row.action == 'review':
+            counts['held for review'] += 1
+            continue
         if row.action == 'unknown':
             continue
         inst = row.yse_instrument
         if inst is None:
             key = (row.target.telescope.lower(), row.target.instrument.lower())
-            inst = created.get(key) or _find_instrument(row.target.telescope, row.target.instrument)
+            inst = created.get(key)
+            if inst is None:
+                matches = _target_matches(row.target.telescope, row.target.instrument)
+                if len(matches) > 1:
+                    counts['held for review'] += 1
+                    continue
+                inst = matches[0] if matches else None
             if inst is None:
                 telescope = Telescope.objects.filter(name__iexact=row.target.telescope).order_by('id').first()
                 if telescope is None:
@@ -292,11 +320,16 @@ def apply_plan(rows: Iterable[PlanRow], user, *, catalog: str = 'OSC') -> Dict[s
 
 def census(entries: Iterable[Tuple[str, dict]]) -> Counter:
     """``Counter{(kind, telescope, instrument): rows}`` over OSC entries (observations only, not model rows)."""
+    from . import osc
+
     counts: Counter = Counter()
     for _, entry in entries:
+        references = {osc.to_text(s.get('alias')): osc.to_text(s.get('bibcode'), 32)
+                      for s in entry.get('sources') or [] if isinstance(s, dict)}
         for row in entry.get('photometry') or []:
             if isinstance(row, dict) and 'model' not in row:
-                counts[('photometry', row.get('telescope') or '', row.get('instrument') or '')] += 1
+                tel, inst = osc.photometry_origin(row, references)
+                counts[('photometry', tel or '', inst or '')] += 1
         for row in entry.get('spectra') or []:
             if isinstance(row, dict):
                 counts[('spectra', row.get('telescope') or '', row.get('instrument') or '')] += 1
