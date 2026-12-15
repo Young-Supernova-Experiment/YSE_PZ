@@ -28,6 +28,12 @@ class Changes(forms.Form):
                                 required=False, label="New PI")
     deputy = forms.CharField(required=False, label="Deputy username", max_length=150)
 
+    def __init__(self, user, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["group"].queryset = self.fields["group"].queryset.filter(user=user)
+        if not managed(user).exists():
+            self.fields["pi"].queryset = PrincipalInvestigator.objects.none()
+
     def clean(self):
         data = super().clean()
         action = data.get("action")
@@ -58,10 +64,12 @@ def state(run):
             sorted(d.user_id for d in run.run_deputies.all())]
 
 
-def plan(run, user, action, target):
+def plan(run, user, action, target, memberships):
     before = state(run)
     pi, groups, deputies = before
     if action in ("add", "remove"):
+        if target.pk not in memberships or (groups and memberships.isdisjoint(groups)):
+            raise PermissionDenied
         updated = set(groups)
         if action == "add":
             updated.add(target.pk)
@@ -97,7 +105,8 @@ def review(user, ids, action, target, token):
     runs = list(managed(user).filter(pk__in=ids).order_by("pk"))
     if len(runs) != len(ids):
         raise PermissionDenied
-    changes = [plan(run, user, action, target) for run in runs]
+    memberships = set(user.groups.values_list("pk", flat=True))
+    changes = [plan(run, user, action, target, memberships) for run in runs]
     payload = [user.pk, action, target.pk, changes]
     if not token:
         return signing.dumps(payload, salt=SALT, compress=True), runs
@@ -129,7 +138,7 @@ def review(user, ids, action, target, token):
 @require_http_methods(["GET", "POST"])
 def permissions(request):
     term = request.GET.get("q", "").strip()
-    form = Changes(request.POST if request.method == "POST" else None)
+    form = Changes(request.user, request.POST if request.method == "POST" else None)
     token, selection, target = "", [], None
     if form.is_valid():
         data = form.cleaned_data

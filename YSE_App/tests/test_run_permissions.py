@@ -12,6 +12,8 @@ class RunPermissionsTests(TestCase):
         self.owner = create_test_user("syntheticowner", is_staff=False)
         self.deputy = create_test_user("syntheticdeputy", is_staff=False)
         self.group = Group.objects.create(name="Synthetic team")
+        self.owner.groups.add(self.group)
+        self.deputy.groups.add(self.group)
         audit = audit_fields(self.owner)
         pi = PrincipalInvestigator.objects.create(name="Synthetic PI", user=self.owner, **audit)
         instrument = create_instrument_stack(self.owner)[1]
@@ -31,6 +33,14 @@ class RunPermissionsTests(TestCase):
         self.assertEqual(self.client.post(self.url, self.data).status_code, 302)
         self.assertEqual([r.groups.exists() for r in self.runs], [True, True, False])
         self.assertContains(self.client.post(self.url, dict(self.data, action="remove", confirm="")), "final group")
+
+    def test_membership_is_required_even_for_pi(self):
+        other = Group.objects.create(name="Other synthetic group")
+        response = self.client.post(self.url, dict(self.data, group=other.pk))
+        self.assertIn("group", response.context["form"].errors)
+        self.runs[0].groups.add(other)
+        self.assertEqual(self.client.post(self.url, self.data).status_code, 403)
+        self.assertFalse(self.runs[1].groups.exists())
 
     def test_mixed_selection_and_revocation(self):
         self.client.force_login(self.deputy)

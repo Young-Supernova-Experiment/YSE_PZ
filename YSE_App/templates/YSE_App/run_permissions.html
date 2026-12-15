@@ -3,7 +3,7 @@
 <section class="content-header"><h1>My observing runs</h1></section>
 <section class="content">
     {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
-    <p>PIs and deputies can edit groups. Only PIs can transfer a run or manage its deputies.
+    <p>PIs and deputies can edit their own groups on runs they can access. Only PIs can transfer a run or manage its deputies.
         Transferring a run clears its run deputies. Program deputies apply only when the PIs match.
         This page leaves allocations and individual observations unchanged.</p>
     {% if not token %}
