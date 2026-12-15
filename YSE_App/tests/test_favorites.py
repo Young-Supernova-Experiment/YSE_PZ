@@ -369,6 +369,7 @@ class PageTests(FavoriteBase):
         self.star(self.alice)
         fragment = self.client.get(reverse("my_favorites_section")).content.decode()
         self.assertIn("2026fav", fragment)
+        self.assertIn('data-table-param="fav-sort"', fragment)
         self.assertNotIn("<html", fragment)
 
     def test_search_filters(self):

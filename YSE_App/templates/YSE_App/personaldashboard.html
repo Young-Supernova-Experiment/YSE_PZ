@@ -2,7 +2,6 @@
 {% load static %}
 {% load dashboard_extras %}
 {% load widget_tweaks %}
-{% load render_table from django_tables2 %}
 {% load bootstrap3 %}
 
 {% block content_header %}
@@ -22,7 +21,7 @@
   <div class="box-header with-border">
     <h3 class="box-title">My favorites <small><a href="{% url 'my_favorites' %}">all favorites</a></small></h3>
   </div>
-  <div class="pdash-section-loading yse-favorites-loading" id="pdash-section-favorites" data-url="{% url 'my_favorites_section' %}">
+  <div class="pdash-section pdash-section-loading" id="pdash-section-favorites" data-url="{% url 'my_favorites_section' %}">
     <p><i class="fa fa-spinner fa-spin"></i> Loading favorites…</p>
   </div>
 </div>
@@ -110,16 +109,14 @@
       </form>
       {% endif %}
     </div>
-    <div class="box-body">
+    <div class="pdash-section{% if personal_dashboard_defer %} pdash-section-loading{% endif %}"
+         id="pdash-section-{{ transient_cat.4 }}" data-url="{% url 'personaldashboard_section' transient_cat.4 %}">
       {% if transient_cat.0 %}
-      {% render_table transient_cat.0 %}
+      {% include 'YSE_App/personaldashboard_section.html' %}
       {% elif not personal_dashboard_defer %}
-      <p class="text-danger pdash-section-failed">This query could not be run just now. Reload the page to try again; if it keeps failing, open it in SQL Explorer to check it.</p>
+      {% include 'YSE_App/personaldashboard_section.html' with transient_cat=None section_failed=True %}
       {% else %}
-      <div class="pdash-section-loading" id="pdash-section-{{ transient_cat.4 }}"
-           data-url="{% url 'personaldashboard_section' transient_cat.4 %}">
-        <p><i class="fa fa-spinner fa-spin"></i> Loading section…</p>
-      </div>
+      <p><i class="fa fa-spinner fa-spin"></i> Loading section…</p>
       {% endif %}
     </div>
     <!-- /.box-body -->
@@ -177,11 +174,12 @@
 
 {% block scripts %}
 <script type='text/javascript'>
-// Deferred sections: the saved-query boxes when deferring is on, the favorites box always (#323).
+// Load deferred tables and refresh only the table whose controls were used (#998).
 $(document).ready(function() {
-  function sectionUrl($slot) {
+  var dashboardSearch = window.location.search;
+
+  function sectionUrl($slot, search) {
     var url = $slot.data('url');
-    var search = window.location.search;
     if (search && search.length > 1) {
       url += (url.indexOf('?') >= 0 ? '&' : '?') + search.substring(1);
     }
@@ -189,43 +187,106 @@ $(document).ready(function() {
   }
 
   // A failed request (e.g. a 500 while the database restarts) is retried once
-  // after a short wait; after that the slot offers a "Try again" link.
+  // after a short wait; after that the slot offers a "Try again" button.
   var RETRY_DELAY_MS = 3000;
 
-  function showFailure($slot) {
-    var $msg = $('<p class="text-danger pdash-section-error">Failed to load this section. </p>');
-    $('<a href="#" class="pdash-section-retry">Try again</a>').on('click', function(event) {
-      event.preventDefault();
-      $slot.html('<p><i class="fa fa-spinner fa-spin"></i> Loading section…</p>');
-      loadSection($slot, 0);
+  function showFailure($slot, retry) {
+    var $msg = $('<p class="text-danger pdash-section-error" role="alert">Failed to load this section. </p>');
+    $('<button type="button" class="btn btn-link pdash-section-retry">Try again</button>').on('click', function() {
+      retry();
     }).appendTo($msg);
-    $slot.empty().append($msg);
+    if ($slot.hasClass('pdash-section-loading')) {
+      $slot.empty();
+    }
+    $slot.append($msg);
   }
 
-  function loadSection($slot, retriesLeft) {
-    $.get(sectionUrl($slot), function(html) {
+  function loadSection($slot, retriesLeft, change) {
+    if ($slot.attr('aria-busy') === 'true') {
+      return;
+    }
+    var pageUrl = new URL(window.location.href);
+    if (change) {
+      pageUrl.searchParams.set(change.param, change.value);
+    }
+    $slot.attr('aria-busy', 'true');
+
+    function failed() {
+      if (retriesLeft > 0) {
+        setTimeout(function() { loadSection($slot, retriesLeft - 1, change); }, RETRY_DELAY_MS);
+      } else {
+        $slot.children('.pdash-section-error').remove();
+        showFailure($slot, function() { loadSection($slot, 0, change); });
+      }
+    }
+
+    $.get(sectionUrl($slot, pageUrl.search), function(html) {
       if (!html || !$.trim(html)) {
-        // An empty body (e.g. a 204) would otherwise remove the placeholder silently.
-        showFailure($slot);
+        failed();
         return;
       }
-      $slot.replaceWith(html);
-    }).fail(function() {
-      if (retriesLeft > 0) {
-        setTimeout(function() { loadSection($slot, retriesLeft - 1); }, RETRY_DELAY_MS);
-      } else {
-        showFailure($slot);
+      var $fragment = $($.parseHTML(html)).filter('.box-body');
+      if (!$fragment.length || (change && $fragment.find('.pdash-section-failed').length)) {
+        failed();
+        return;
       }
+      var restoreFocus = $slot[0].contains(document.activeElement);
+      $slot.removeClass('pdash-section-loading').empty().append($fragment);
+      if (change) {
+        // Another table may have finished while this request was in flight.
+        var currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set(change.param, change.value);
+        currentUrl.hash = change.hash;
+        if (currentUrl.href !== window.location.href) {
+          window.history.pushState(null, '', currentUrl.href);
+          dashboardSearch = window.location.search;
+        }
+        if (restoreFocus) {
+          var $control = change.headerIndex >= 0
+            ? $slot.find('thead th').eq(change.headerIndex).find('a')
+            : $slot.find('.pagination .active a');
+          ($control.length ? $control : $slot.attr('tabindex', '-1')).focus();
+        }
+      }
+    }).fail(failed).always(function() {
+      $slot.removeAttr('aria-busy');
     });
   }
 
   $('.pdash-section-loading').each(function() {
     loadSection($(this), 1);
   });
+
+  $('.pdash-section').on('click', 'a[data-table-param]', function(event) {
+    if (event.which > 1 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    var url = new URL(this.href);
+    var param = this.getAttribute('data-table-param');
+    if (!url.searchParams.has(param)) {
+      return;
+    }
+    event.preventDefault();
+    loadSection($(event.delegateTarget), 0, {
+      param: param,
+      value: url.searchParams.get(param),
+      hash: url.hash,
+      headerIndex: $(this).closest('th').index()
+    });
+  });
+  // Restore the URL's table state when the user goes back or forward.
+  window.addEventListener('popstate', function() {
+    if (window.location.search !== dashboardSearch) {
+      window.location.reload();
+    }
+  });
 });
 {% if anchor %}
 $(document).ready(function(){
-    window.location = '#{{ anchor }}'
+    var target = document.getElementById('{{ anchor|escapejs }}');
+    if (target && !window.location.hash) {
+      target.scrollIntoView();
+    }
 });
 {% endif %}
     $(function() {
@@ -248,7 +309,8 @@ $(document).ready(function(){
         alert("Transient Status may not have changed -- please use YSE Admin and contact the site admins.")
       }
 
-      $('.transientStatusChange').on('click', function(event){
+      $('.yse-page-dashboard').on('click', '.transientStatusChange', function(event){
+        var $statusLabel = $(this).closest('.btn-group').find('.dropbtn');
         var status_id = $(this).attr('data-status_id')
         var status_name = $(this).attr('data-status_name')
         var status_title = $(this).attr('title') || ''
@@ -278,8 +340,7 @@ $(document).ready(function(){
 
               var tokens = data.status.split("/")
               if (tokens[tokens.length-2] == status_id){
-                var button_id = "#"+transient_id+"_status_name"
-                $(button_id).text(status_name).attr('title', status_title)
+                $statusLabel.text(status_name).attr('title', status_title);
               } else {
                 transientStatusChangeErr()
               }
