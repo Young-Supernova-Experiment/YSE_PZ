@@ -8,7 +8,7 @@ registered here:
 * GOTO L / R / G / B (``GOTO/GOTO.<F>``: filter, optics, detector and a zenith
   atmosphere) as ``gotol``, ``gotor``, ``gotog`` and ``gotob``;
 * ATLAS cyan / orange (``Misc/Atlas.<f>``, the curves sncosmo 2.8 ships) as
-  ``atlasc`` and ``atlaso``, only when the installed sncosmo lacks them.
+  ``atlasc`` and ``atlaso``, even when sncosmo supplies a remote loader (#1081).
 
 Call :func:`register` after ``import sncosmo`` and before fitting; it is
 idempotent and reads each curve only when sncosmo first asks for it.
@@ -27,7 +27,7 @@ LOCAL_BANDPASSES = {
     "gotog": "goto_g.dat",
     "gotob": "goto_b.dat",
 }
-#: registered only when sncosmo has no bandpass of that name (sncosmo < 2.8)
+#: Local replacements for remote SVO loaders.
 FALLBACK_BANDPASSES = {
     "atlasc": "atlas_c.dat",
     "atlaso": "atlas_o.dat",
@@ -55,9 +55,7 @@ def register() -> None:
                                 meta={"filterset": "goto", "description": "GOTO from the SVO Filter Profile Service"},
                                 force=True)
     for name, fname in FALLBACK_BANDPASSES.items():
-        try:
-            sncosmo.register_loader(sncosmo.Bandpass, name, _load, args=(os.path.join(BANDPASS_DIR, fname),),
-                                    meta={"filterset": "atlas", "description": "ATLAS from the SVO Filter Profile Service"})
-        except Exception:  # sncosmo >= 2.8 already has it
-            pass
+        sncosmo.register_loader(sncosmo.Bandpass, name, _load, args=(os.path.join(BANDPASS_DIR, fname),),
+                                meta={"filterset": "atlas", "description": "ATLAS from the SVO Filter Profile Service"},
+                                force=True)
     _registered = True

@@ -3857,6 +3857,7 @@ deployments to finish. Keep the checkout idle until verification.
 ## 6 · Changelog
 
 * 2026-12-14 v131, **TNS selections** (#1086). Optional. Use the guarded examples in the TNS backfill section.
+* 2026-12-14 v130, **Production recovery** (#1081–#1085). Run `<PROD_PYTHON> /data/yse_pz/YSE_PZ/manage.py brokers --all` under the service environment. Expect Fink and Lasair disabled. If an explicit list includes them, remove just those slugs from the existing nonempty list and pause corresponding stream services. Reload web and job workers and repeat the check. Restore individual slugs explicitly only after a controlled successful lookup. For SALT, refit one failed ATLAS target and verify c/o bands and fit status before any further retries. Check both Summary layouts and a new inbox notification.
 
 * 2026-12-14 v129, **Pan-STARRS result downloads** (#1077). Check all four resources over HTTPS before configuring the results base on each cron host.
 * 2026-12-14 v128, **Deployment branch recovery** (#1067). Check the active branch before each test deployment. Operators should follow the recovery steps above for a mismatch or detached HEAD before retrying.

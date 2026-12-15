@@ -1,0 +1,4 @@
+{% load transient_detail_extras %}
+<span class="d-block yse-coord-sexagesimal">{{ transient.CoordString.0 }}&nbsp;&nbsp;{{ transient.CoordString.1 }}</span>
+<small class="d-block yse-coord-decimal">{{ transient.RADecimalString }} deg&nbsp;&nbsp;{{ transient.DecDecimalString }} deg</small>
+<small class="d-block yse-coord-galactic">Galactic <i>l/b</i>: {{ transient|galcoordsl }}&nbsp;&nbsp;{{ transient|galcoordsb }}</small>
