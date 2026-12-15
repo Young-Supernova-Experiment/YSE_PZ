@@ -21,7 +21,7 @@ def _origin(group):
     return (telescope, camera)
 
 
-def mark(sets, sources):
+def mark(sets, sources, name=None):
     """Prefer a newer primary paper only for repeated, isolated, compatible matches."""
     sets = list(sets)
     by_alias = {s['alias']: s for s in sources}
@@ -29,6 +29,8 @@ def mark(sets, sources):
     points = {}
     for i, group in enumerate(sets):
         origin = _origin(group)
+        if origin and ('swift' in origin or 'uvot' in origin):
+            continue
         if not origin or not group['source_aliases']:
             continue
         rows = []
@@ -67,9 +69,28 @@ def mark(sets, sources):
         role = 'review'
         if prefer and len(links) == len(candidates[other]) == 1:
             role = 'preferred' if year > other_year else 'alternate'
+        preferred = None
+        if len(links) == len(candidates[other]) == 1:
+            first, second = sets[key[0]], sets[other[0]]
+            def labels(group, field):
+                return {by_alias.get(a, {}).get(field) for a in group['source_aliases']}
+            if _origin(first)[0] == 'gaia':
+                alert = 'Gaia Photometric Science Alerts'
+                if {frozenset(labels(g, 'name')) for g in (first, second)} == {
+                        frozenset([alert]), frozenset(['Transient Name Server'])}:
+                    preferred = alert
+                    role = 'preferred' if alert in labels(first, 'name') else 'alternate'
+            if name == 'SN2013dy' and _origin(first)[0] == 'kait':
+                primary = '2012MNRAS.425.1789S'
+                if {frozenset(labels(g, 'bibcode')) for g in (first, second)} == {
+                        frozenset([primary, '2019MNRAS.490.3882S']), frozenset(['2015MNRAS.452.4307P'])}:
+                    preferred = primary
+                    role = 'preferred' if primary in labels(first, 'bibcode') else 'alternate'
         info = points[key]['info']
         info['extra'] = dict(info.get('extra') or {}, yse_reduction={
             'role': role, 'year': year, 'other_year': other_year, 'dt_days': dt, 'matches': len(links)})
+        if preferred:
+            info['extra']['yse_reduction']['preferred_reference'] = preferred
     return len(candidates) + _sdss(sets, sources)
 
 

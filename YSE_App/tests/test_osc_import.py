@@ -173,7 +173,7 @@ class OSCParserTests(SimpleTestCase):
         self.assertEqual(error['extra'], {'extra': 'dec'})
         self.assertEqual(len(self.plan['sources']), 3)
         self.assertEqual(self.plan['warnings'], [
-            'spectrum 0 (sn2099zz-20990106.flm): 1 non-numeric pixels dropped',
+            'spectrum 0 (sn2099zz-20990106.flm): 1 non-numeric fluxes stored as NaN',
             'spectrum 1 (no filename): no time; discovery/peak date used',
         ])
 
@@ -220,7 +220,7 @@ class OSCParserTests(SimpleTestCase):
 
     def test_spectra(self):
         first, second = self.plan['spectra']
-        self.assertEqual([round(w, 3) for w, f, e in first['pixels']], [4000.0, 4005.0])
+        self.assertEqual([round(w, 3) for w, f, e in first['pixels']], [4000.0, 4005.0, 4010.0])
         self.assertEqual(sorted(first['quality_flags']), ['DEREDSHIFTED', 'NOT_FLUX_CALIBRATED'])
         self.assertEqual(first['info']['exclude'], {'above': '9000'})
         # No time: the discovery date stands in, flagged.
@@ -362,7 +362,7 @@ class InstrumentRulesTests(SimpleTestCase):
             ('Pan-STARRS2', ''): ('PS2', 'GPC2'), ('Catalina Schmidt', ''): ('CSS', 'CSS'),
             ('GAIA', 'Astrometric'): ('Gaia', 'Gaia'), ('kait2', ''): ('KAIT', 'KAIT2'),
             ('kait4', ''): ('KAIT', 'KAIT4'), ('P48', ''): ('P48', 'P48'), ('p48', ''): ('P48', 'P48'),
-            ('PTF48', ''): ('P48', 'PTF'), ('PAIRITEL', ''): ('PAIRITEL', '2MASS'),
+            ('PTF48', ''): ('P48', 'CFH12k'), ('PAIRITEL', ''): ('PAIRITEL', '2MASS'),
             ('nickel2', ''): ('Nickel', 'Nickel2'), ('Hubble', 'ACS'): ('HST', 'ACS'),
             # 2026-11-25: CfA, FLWO, MDM and Mt. Laguna strings
             ('CfA3_KEP', ''): ('1.2-m FLWO', 'KeplerCam'), ('', 'CfA3_KEP'): ('1.2-m FLWO', 'KeplerCam'),
@@ -507,7 +507,7 @@ class OSCWriterTests(TestCase):
         self.assertFalse(TransientSpecData.objects.filter(spectrum__in=spectra).exists())
         first = spectra.get(catalog_info__filename='sn2099zz-20990106.flm')
         w, f, e = spectrum_arrays.arrays_for([first.id])[first.id]
-        self.assertEqual(list(w), [4000.0, 4005.0])
+        self.assertEqual(list(w), [4000.0, 4005.0, 4010.0])
         self.assertIsNone(e)
         self.assertTrue(first.quality_mask & int(SpecFlag.DEREDSHIFTED))
         self.assertTrue(first.quality_mask & int(SpecFlag.WAVELENGTH_MEDIUM_UNKNOWN))
@@ -940,7 +940,7 @@ class ReportSummaryTests(SimpleTestCase):
         self.assertEqual(summary['photometry_decisions']['superseded_existing'], 1)
         self.assertEqual(summary['host'], {'discrepant': 1})
         self.assertEqual(summary['unknown_instruments'], {'Nowhere 1m / NoCam': 1})
-        self.assertEqual(summary['warnings']['non-numeric pixels dropped'], 1)
+        self.assertEqual(summary['warnings']['non-numeric fluxes stored as NaN'], 1)
         out_dir = tempfile.mkdtemp()
         counts = report.write_review_files(lines, out_dir)
         self.assertEqual(counts, {'review_duplicates.csv': 1, 'host_discrepancies.csv': 1, 'failures.csv': 1,

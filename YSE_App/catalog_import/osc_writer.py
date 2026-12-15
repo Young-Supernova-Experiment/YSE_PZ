@@ -230,6 +230,7 @@ class Planner:
             inst = self.spectrum_instrument(s)
             new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=inst.id,
                                     uncertain=bool(inst.name == 'Unknown' or s['info'].get('time_missing') or
+                                                   (s['info'].get('extra') or {}).get('yse_date_source') or
                                                    (s['info'].get('extra') or {}).get('yse_origin', {}).get('review') or
                                                    'NOT_FLUX_CALIBRATED' in s['quality_flags']),
                                     wavelength_min=min(waves), wavelength_max=max(waves)))
@@ -688,8 +689,9 @@ class Writer:
             info = TransientSpectrumCatalogInfo.objects.create(
                 spectrum=spectrum, entry=entry, **{f: s['info'].get(f) for f in osc.SPEC_INFO_FIELDS}, **self.audit)
             info.sources.set(sources)
+            errors = [p[2] for p in s['pixels']]
             spectrum_arrays.save(spectrum, [p[0] for p in s['pixels']], [p[1] for p in s['pixels']],
-                                 [p[2] for p in s['pixels']])
+                                 errors if any(e is not None for e in errors) else None, preserve_missing=True)
             if m is not None:
                 previous = None
                 if decision == matching.SUPERSEDED_EXISTING:

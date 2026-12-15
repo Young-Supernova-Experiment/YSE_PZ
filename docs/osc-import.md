@@ -626,3 +626,32 @@ single camera referenced by photometry headers if unique. Leave ambiguous duplic
 for review. A held alias is skipped on load and may still have a legacy mapping.
 Verify all affected aliases after the load and before importing data. No existing
 photometry, filter links or camera records are merged by this operation.
+
+## Reviewed observations, December 2026
+
+Pass the same frozen TNS public objects ZIP via `--tns-filters "$TNS_FILE"` to
+`import_osc` during preview, import and retries. This option makes no API calls.
+Only a TNS-cited unbanded discovery detection with the same IAU designation, UTC
+calendar date and magnitude within 0.05 mag can use the discovery filter.
+The parser keeps the submitted band and records the TNS evidence separately.
+Unverified bands remain unknown. Retain upper and lower limits.
+
+Run the instrument census again before importing. LCOGT is Las Cumbres.
+Generic network data, 1 m data and 2 m data retain distinct telescope labels.
+A bare LCO designation requires publication evidence. For 2016AJ....151...33G,
+keep the CTIO 0.9 m detector unknown because both a photometer and CCD were used.
+Early Clay_Mag_2 spectra with MagE retain the Clay attribution through 2013.
+PTF and iPTF at P48 share CFH12k. P60 remains distinct.
+
+Swift reductions stay visible. Swift optical and UV bands use uppercase.
+KAIT4 CLEAR becomes clear. Repeated measurements with the same source, epoch,
+setup, passband, magnitude and limit status are consolidated. A matched Gaia
+alert takes precedence over TNS. For SN2013dy prefer the KAIT series citing
+2012MNRAS.425.1789S and retain all its original citations. The alternate
+measurements remain available in the detailed table and exports.
+
+A complete filename date can replace a missing observation time. It has day
+precision and cannot automatically supersede an existing spectrum. Invalid
+wavelengths are dropped. OSC arrays store invalid flux and error values as NaN.
+The pixel API represents missing flux as JSON null.
+Already imported entries require separate reconciliation before reprocessing.
