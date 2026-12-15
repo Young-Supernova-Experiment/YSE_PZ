@@ -73,6 +73,27 @@ changed by hand. An entry is imported in steps:
   new one); for an existing transient a host more than 10 arcsec from the OSC's (or with another
   name) is flagged `discrepant` in `CatalogEntry.host_check`, never changed.
 
+**Instrument evidence** (#1129–#1133). Before alias lookup, the census and parser use
+/data/yse_pz/YSE_PZ_experimental/YSE_App/catalog_import/provenance.py. Exact targets take precedence
+over existing aliases to other sites. Re-run the census and review new targets before loading.
+Raw fields remain on each observation. Inspect warnings and extra.yse_origin.review for conflicts.
+A review flag prevents a match from automatically replacing existing measurements. It does
+not block insertion of an unmatched observation or change previously imported data.
+
+- Use the observed date range, never a discovery fallback. The initial operating windows cover
+  DBSP, EMMI, P48 CFH12k and ZTF-Cam, and GMOS. Out-of-range cameras become Unknown.
+  The proposed Hale multichannel attribution requires a matching paper, filename and date
+  and still needs review. See https://sites.astro.caltech.edu/research/coo/info/dbspUpgrade2011.pdf
+  and https://adsabs.harvard.edu/pdf/1975ApJ...200..574K
+- CSP short codes and filename tokens are scoped to their publications. Check the instrument table
+  at https://iopscience.iop.org/article/10.1088/0004-637X/773/1/53/pdf
+  and https://www.eso.org/sci/facilities/lasilla/instruments/efosc/History.html
+- Photometry uses the cited campaign, date and available band or observatory evidence for
+  CSP, OGLE-IV, PTF and the facilities in https://arxiv.org/pdf/1804.00025
+- P60 SEDM joins SED-Machine. Explicit Gemini sites win. Generic GMOS stays generic
+  at both boundaries and between them, going North above +40 degrees and South below
+  −40 degrees. See https://nsf-noirlab.gitlab.io/csdc/usngo/gmos-cookbook/
+
 **Instruments** (#894, #1003). Every telescope/instrument string pair in the catalogue gets an
 alias row naming a YSE instrument, decided in this order:
 1. the first matching rule in `catalog_import/osc_instruments.json`. These are Ryan's mappings

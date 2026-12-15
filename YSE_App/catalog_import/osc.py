@@ -692,8 +692,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
     for raw in entry.get('sources') or []:
         if isinstance(raw, dict):
             sources.append(_parse_source(raw))
-    references = {s['alias']: s['bibcode'] for s in sources}
-    known_aliases = set(references)
+    known_aliases = {s['alias'] for s in sources}
 
     # Model data are not imported yet: rows citing a model are only counted.
     model_rows = Counter(fits=len([m for m in entry.get('models') or [] if isinstance(m, dict)]))
@@ -714,6 +713,9 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         else:
             extra[key] = value
 
+    from .provenance import Origins
+    fields = _transient_fields(name, quantities, warnings)
+    origins = Origins(sources, fields["dec"])
     phot_sets: Dict[tuple, dict] = OrderedDict()
     for raw in entry.get('photometry') or []:
         if not isinstance(raw, dict):
@@ -725,7 +727,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         if point is None:
             continue
         info = point['info']
-        tel, inst = photometry_origin(raw, references, point['mjd'])
+        tel, inst = origins.resolve(raw, 'photometry', info, warnings)
         if not tel and not inst and (info['telescope'] or info['instrument']):
             warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
         key = (tel, inst, info['observatory'], info['survey'], point['source_aliases'])
@@ -741,7 +743,6 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
     candidates = reductions.mark(phot_sets.values(), sources)
     if candidates:
         warnings.append('possible repeated reductions: %d points' % candidates)
-    fields = _transient_fields(name, quantities, warnings)
     fallback_mjd = None
     for candidate in (fields['disc_date'], fields['abs_mag_peak_date']):
         if candidate is not None:
@@ -754,6 +755,8 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         elif isinstance(raw, dict):
             spectrum = _parse_spectrum(raw, index, fallback_mjd, warnings)
             if spectrum is not None:
+                spectrum['telescope'], spectrum['instrument'] = origins.resolve(
+                    raw, 'spectra', spectrum['info'], warnings)
                 spectra.append(spectrum)
 
     cited = set()
