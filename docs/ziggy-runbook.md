@@ -3837,7 +3837,28 @@ deployments to finish. Keep the checkout idle until verification.
    Deploy Stack for the target tip with the guard in place. Confirm that
    deployment and its login smoke test both pass before ending maintenance.
 
+## WISeREP public spectra (#1087, #1088)
+
+Use only after confirming permission, rate limits, newest-first ordering and the export column names with the provider. See https://www.wiserep.org/content/wiserep-getting-started . Anonymous ZIP must contain a single TSV with spectrum ID, object name, UTC observation date, instrument and ASCII filename. Use observed spectra in Angstroms, flux and optional flux error only. Verify these assumptions before writes. Never use private exports.
+
+Optional authenticated retrieval requires an active generic WISeREP credential with service slug `wiserep` usable by the ingest account. Set `YSE_WISEREP_CREDENTIAL_NAME` to its label only. Use the provider-issued personal_api_key for downloads. Authenticated ZIP files stay in memory. Every row needs an explicit release indicator. Disable URL debugging and keep request URLs out of logs. Unset the label for anonymous downloads.
+
+Set `YSE_WISEREP_STATE_DIR` to the same private absolute directory for the command, cron and job worker on one stack. Use a separate directory for each database.
+
+```bash
+install -d -m 700 "$YSE_WISEREP_STATE_DIR"
+<PYTHON> manage.py wiserep_backfill --public-export <PUBLIC_ZIP>
+<PYTHON> manage.py wiserep_backfill --page 0
+<PYTHON> manage.py wiserep_backfill --page 0 --apply --database <DB_NAME>
+```
+
+Preview one page, inspect counts and review exclusions before applying. Repeat with the printed next page, stopping at an empty page. An immediate replay should add zero rows. Cached previews last one hour. Allow at least 15 minutes between requests. Keep the cron off following the observed HTTP 403. Authorization errors pause remote retrieval in the state file until an operator clears the denied flag after approval. Offline public imports still work.
+
+Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and workers for one stack per database. Reload them. Check the wiserep.public_spectra job result and last_success in state.json after six hours. Set the variable to 0 and reload to stop. This checks one recent page per run with an overlap page. Older updates need periodic manual replay.
+
 ## 6 · Changelog
+
+* 2026-12-14 v132, **WISeREP** (#1087, #1088). See the optional public spectra checks above. Disabled pending provider verification.
 
 * 2026-12-14 v129, **Pan-STARRS result downloads** (#1077). Check all four resources over HTTPS before configuring the results base on each cron host.
 * 2026-12-14 v128, **Deployment branch recovery** (#1067). Check the active branch before each test deployment. Operators should follow the recovery steps above for a mismatch or detached HEAD before retrying.
