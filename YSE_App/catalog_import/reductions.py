@@ -25,6 +25,10 @@ def mark(sets, sources, name=None):
     """Prefer a newer primary paper only for repeated, isolated, compatible matches."""
     sets = list(sets)
     by_alias = {s['alias']: s for s in sources}
+
+    def labels(group, field):
+        return {by_alias.get(a, {}).get(field) for a in group['source_aliases']}
+
     groups = defaultdict(list)
     points = {}
     for i, group in enumerate(sets):
@@ -72,8 +76,6 @@ def mark(sets, sources, name=None):
         preferred = None
         if len(links) == len(candidates[other]) == 1:
             first, second = sets[key[0]], sets[other[0]]
-            def labels(group, field):
-                return {by_alias.get(a, {}).get(field) for a in group['source_aliases']}
             if _origin(first)[0] == 'gaia':
                 alert = 'Gaia Photometric Science Alerts'
                 if {frozenset(labels(g, 'name')) for g in (first, second)} == {

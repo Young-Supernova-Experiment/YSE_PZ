@@ -26,8 +26,8 @@ def setup(t, i, papers, start, end, kind):
         if (t, i) == ('clay_mag_2', 'mage') and start and end and 200701 <= start <= end <= 201312:
             return CLAY
         return None
-    if papers == {'2016AJ....151...33G'} and i in ('', 'unknown'):
-        return PAPER_PAIRS.get(t)
+    if t in PAPER_PAIRS and papers == {'2016AJ....151...33G'} and i in ('', 'unknown'):
+        return PAPER_PAIRS[t]
     if t == 'lco' and not i and papers == {'2017MNRAS.472.3437G'}:
         return CUMBRES
     if t == 'lco-1m' and i == 'sinistro':
