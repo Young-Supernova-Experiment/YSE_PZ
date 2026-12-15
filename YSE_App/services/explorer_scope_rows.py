@@ -1,7 +1,7 @@
 """The rows of each data table one viewer may see, as SQL (#723).
 
 :mod:`YSE_App.services.explorer_scope` replaces every data table a query reads
-with a derived table built here. Each derived table is
+with a derived table built here. Most derived tables use
 ``SELECT <the table's columns> FROM <table> WHERE <key> IN (<visible keys>)``,
 where ``<visible keys>`` is a Django queryset compiled for the viewer from the
 application's own read rules (``services.visibility``,
@@ -13,7 +13,8 @@ applies exactly the per-point rules the pages use:
 * photometry headers: ``photometry_visible_q`` (listed when a point is
   visible, or by its groups when it has none);
 * spectra: ``spectrum_visible_q``; host photometry and spectra: their groups;
-* transients and their names and tags: ``listed_transient_q``;
+* transients: apply ``listed_transient_q`` directly to the base rows. Names and
+  tags use the same rule to select transient IDs;
 * photometry statistics: the all-data row only without hidden photometry
   (``hidden_photometry_exists``), scope rows by ``_candidate_scope_q``;
 * annotations: their groups.
@@ -238,6 +239,8 @@ class ViewerRows:
         """``SELECT`` of ``rule.table`` limited to this viewer's rows, with the same column names."""
         from django.db import connection
 
+        from YSE_App.models import Transient
+
         rule = self._keyed_rule(rule)
         qn = connection.ops.quote_name
         base = '`__yse_b`'
@@ -257,20 +260,31 @@ class ViewerRows:
                     alias, qn(mk.target_pk), self.sql(mk.visible)))
                 cols.append('%s.%s AS %s' % (alias, qn(mk.target_pk), qn(col)))
             select = ', '.join(cols)
-        sql = 'SELECT %s FROM %s %s' % (select, qn(rule.table), base)
+        source = qn(rule.table)
+        if rule.table == Transient._meta.db_table and rule.key == 'id' and rule.visible == 'listed_transients':
+            # Apply the listing predicate once, as on the Python query path.
+            # Avoid the redundant ID self-join in the ordered member queries
+            # that intermittently returned no rows (#1119). Keep the
+            # outer projection and spectrum mask exactly as for other tables.
+            source = '(%s)' % _compile(self._listed_rows())
+            rule = rule._replace(key=None)
+        sql = 'SELECT %s FROM %s %s' % (select, source, base)
         if joins:
             sql += ' ' + ' '.join(joins)
         if rule.key is not None:
             sql += ' WHERE %s.%s IN (%s)' % (base, qn(rule.key), self.sql(rule.visible))
         return sql
 
-    # Each method returns a ``values()`` queryset of the visible keys.
 
-    def listed_transients(self):
+    def _listed_rows(self):
         from YSE_App.models import Transient
         from YSE_App.services.visibility import listed_transient_q
 
-        return Transient.objects.filter(listed_transient_q(self.user, names=self.names)).values('pk')
+        return Transient.objects.filter(listed_transient_q(self.user, names=self.names)).order_by()
+
+    # The methods below return querysets of visible keys.
+    def listed_transients(self):
+        return self._listed_rows().values('pk')
 
     def visible_transient_photometry(self):
         from YSE_App.models import TransientPhotometry
