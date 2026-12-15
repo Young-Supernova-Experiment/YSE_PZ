@@ -43,9 +43,38 @@ class PilotTests(SimpleTestCase):
         self.assertEqual(telescope_display_name('ZTF-Cam', 'P48'), 'ZTF')
         self.assertEqual(telescope_display_name('Example', 'LCO-Clay'), 'LCO-Clay')
         rules = instruments.Rules.load()
-        self.assertEqual(rules.rule_target('P48+CFH12k', '').instrument, 'PTF')
+        for tel, inst in [('P48+CFH12k', ''), ('P48', 'CFH12K'), ('Palomar 48-in', 'CFH12k')]:
+            self.assertEqual(rules.rule_target(tel, inst)[:2], ('P48', 'CFH12k'))
+        self.assertIsNone(rules.rule_target('LCO 1 m', ''))
+        self.assertIsNone(rules.rule_target('', 'CFH12K'))
         self.assertEqual(rules.rule_target('', 'Swift XRT').instrument, 'XRT')
         self.assertEqual(rules.rule_target('LCO-1m', 'Sinistro').telescope, 'LCOGT 1m')
+
+    def test_photometry_census_and_import_use_the_same_provenance(self):
+        data = {'sources': [{'alias': str(i), 'bibcode': ref} for i, ref in enumerate((
+            '2016AJ....151...33G', '2017arXiv171102671A', '2012ApJ...745...70P',
+            '2012ApJ...760L..33B', '2016MNRAS.459.1039T'), 1)], 'photometry': []}
+        cases = [
+            ('LCO-1m', '', 52700, 'V', '1', 'Swope', 'Unknown'),
+            ('LCO-1m', '', 57300, 'V', '2', 'LCOGT 1m', 'Unknown'),
+            ('LCO 1 m', '', 57300, 'V', '1', '', ''),
+            ('LCO 1.0m', '', 52700, 'V', '1,2', '', ''),
+            ('Swift', 'WISE', 55223, 'W1', '3', 'WISE', 'WISE'),
+            ('WISE', '', 56140, 'B', '4', 'Wise Observatory', 'PI'),
+            ('', 'CFH12K', 56000, 'R', '5', 'P48', 'CFH12k'),
+            ('', 'CFH12K', 52000, 'R', '5', '', ''),
+        ]
+        for tel, inst, time, band, source, expected_tel, expected_inst in cases:
+            data['photometry'].append(dict(telescope=tel, instrument=inst, time=time, band=band,
+                                           magnitude=19, source=source))
+        plan = osc.parse_entry('Synthetic', data)
+        from collections import Counter
+
+        expected = Counter(('photometry', t, i) for *_, t, i in cases)
+        self.assertEqual(instruments.census([('Synthetic', data)]), expected)
+        self.assertEqual(Counter(('photometry', g['telescope'] or '', g['instrument'] or '')
+                                 for g in plan['photometry_sets'] for p in g['points']), expected)
+        self.assertEqual(plan['photometry_sets'][0]['points'][0]['info']['telescope'], 'LCO-1m')
 
     def test_limits_and_missing_errors(self):
         p = photstat.PhotPoint(1, 1, mag=20, catalog=True, upper=True)

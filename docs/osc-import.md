@@ -80,7 +80,7 @@ alias row naming a YSE instrument, decided in this order:
    - Sánchez and Sanchez with no instrument -> Carlos Sánchez Telescope/Unknown (#1096). A named camera keeps its own mapping.
    - SDSS -> SDSS/SDSS; PS1 and Pan-STARRS1 -> the existing GPC1; Pan-STARRS2 -> GPC2;
    - Catalina Schmidt -> CSS/CSS; every Gaia string -> Gaia/Gaia;
-   - kaitN -> KAIT/KAITN; P48 and p48 -> P48/P48; PTF48 (and P48 with CFH12k) -> P48/PTF;
+   - kaitN -> KAIT/KAITN; P48 and p48 -> P48/P48; PTF48 -> P48/PTF. P48+CFH12k and P48 with CFH12k -> P48/CFH12k;
    - PAIRITEL -> PAIRITEL/2MASS; nickelN -> Nickel/NickelN;
    - anything UVOT -> the existing UVOT; Hubble -> HST;
    - CfA3_KEP and FLWO/KeplerCam -> 1.2-m FLWO/KeplerCam; CfA4_KEP1 -> 1.2-m FLWO/KeplerCam1;
@@ -562,3 +562,22 @@ zero point exports a native threshold and its equivalent at zero point 27.5. Nei
 threshold is a detection. Verify that uncalibrated spectra show their status and that
 rejected spectra remain muted. Verify the survey-only TNS match, the 20 Mpc boundary,
 and coverage of a limits-only object. Use fresh reports for each run.
+
+
+### Camera review before the next census (#1122–#1124, #1126)
+
+Use the publication and observing epoch together for ambiguous one-metre LCO labels.
+The reviewed Las Campanas series use Swope. The later reviewed Las Cumbres series use
+LCOGT 1m. Leave the camera unknown unless explicitly identified. The parser and census
+share this classification. They also use source and filter evidence to separate Wise
+Observatory optical data from WISE infrared measurements. A camera-only CFH12K
+identification requires the reviewed Palomar source and date range. The submitted
+telescope and camera remain in the point metadata. Unresolved combinations use
+Unknown and appear in the parser warnings.
+
+Repeat step 2.2 on each database and review the resulting plan. For duplicate P48 /
+CFH12k records, an existing alias to the target takes priority. Otherwise, use the
+single camera referenced by photometry headers if unique. Leave ambiguous duplicates
+for review. A held alias is skipped on load and may still have a legacy mapping.
+Verify all affected aliases after the load and before importing data. No existing
+photometry, filter links or camera records are merged by this operation.

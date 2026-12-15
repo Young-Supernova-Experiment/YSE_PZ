@@ -3875,6 +3875,7 @@ Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and work
 
 ## 6 · Changelog
 
+* 2026-12-14 v134, **OSC camera identities** (#1122–#1124, #1126). No deployment action. Repeat the instrument census and check duplicate targets before the next OSC load as described in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md.
 * 2026-12-14 v133, **OSC pilot** (#1102–#1114). Nothing to run at deployment. Before further OSC imports, review the new instrument plan, positions and pilot checks in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md. No automatic re-import.
 
 * 2026-12-14 v132, **WISeREP** (#1087, #1088). See the optional public spectra checks above. Disabled pending provider verification.

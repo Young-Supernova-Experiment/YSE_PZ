@@ -414,6 +414,45 @@ def magnitude_zero_point(mag, zero_point, density):
     return None
 
 
+# Publications that use the same LCO abbreviation for different one-metre facilities.
+_SWOPE = {'2016AJ....151...33G', '2003AJ....125..166K', '2004AJ....127.1664K', '2004AJ....128.3034K'}
+_CUMBRES = {'2017arXiv171102671A', '2018arXiv180610001S'}
+
+
+def photometry_origin(raw, references, mjd=None):
+    """Shared by the census and parser. Keep the submitted fields in each point's info."""
+    tel = to_text(raw.get('telescope'), 128)
+    inst = to_text(raw.get('instrument'), 128)
+    key = ((tel or '').lower(), (inst or '').lower())
+    if key not in {('lco-1m', ''), ('lco 1 m', ''), ('lco 1.0m', ''), ('lco 1 m lco 1 m', ''),
+                   ('wise', ''), ('swift', 'wise'), ('', 'wise'), ('', 'cfh12k')}:
+        return tel, inst
+    papers = {references.get(a) for a in source_aliases(raw.get('source'))}
+    if mjd is None:
+        mjd = _time_fields(raw)[0]
+    if mjd is None or not MIN_MJD <= mjd < 100000:
+        return None, None
+    year = mjd_to_datetime(mjd).year
+    if key[0].startswith('lco'):
+        if papers and papers <= _SWOPE and 1992 <= year <= 2004:
+            return 'Swope', 'Unknown'
+        if papers and papers <= _CUMBRES and 2015 <= year <= 2016:
+            return 'LCOGT 1m', 'Unknown'
+    elif key[1] == 'cfh12k':
+        if papers == {'2016MNRAS.459.1039T'} and 2009 <= year <= 2013:
+            return 'P48', 'CFH12k'
+    elif key[0] == 'wise':
+        if papers == {'2012ApJ...760L..33B'} and year == 2012 and raw.get('band') in ('B', 'g', 'r'):
+            return 'Wise Observatory', 'PI'
+        if papers and papers <= {'2011ApJ...736..159G', '2011Natur.474..484Q'} and year in (2009, 2010) and (
+                raw.get('band') in ('B', 'R', 'V')):
+            return 'Wise Observatory', 'Unknown'
+    elif papers == {'2012ApJ...745...70P'} and year == 2010 and raw.get('band') in ('W1', 'W2', 'W3', 'W4'):
+        return 'WISE', 'WISE'
+    # Do not fall through to a legacy undated alias on missing or conflicting evidence.
+    return None, None
+
+
 def _parse_phot_point(raw: dict, warnings: List[str]) -> Optional[dict]:
     mjd, start, end, unit = _time_fields(raw)
     if mjd is None or mjd < MIN_MJD:
@@ -653,7 +692,8 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
     for raw in entry.get('sources') or []:
         if isinstance(raw, dict):
             sources.append(_parse_source(raw))
-    known_aliases = {s['alias'] for s in sources}
+    references = {s['alias']: s['bibcode'] for s in sources}
+    known_aliases = set(references)
 
     # Model data are not imported yet: rows citing a model are only counted.
     model_rows = Counter(fits=len([m for m in entry.get('models') or [] if isinstance(m, dict)]))
@@ -685,11 +725,14 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         if point is None:
             continue
         info = point['info']
-        key = (info['telescope'], info['instrument'], info['observatory'], info['survey'], point['source_aliases'])
+        tel, inst = photometry_origin(raw, references, point['mjd'])
+        if not tel and not inst and (info['telescope'] or info['instrument']):
+            warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
+        key = (tel, inst, info['observatory'], info['survey'], point['source_aliases'])
         phot_set = phot_sets.get(key)
         if phot_set is None:
             phot_set = phot_sets[key] = {
-                'telescope': info['telescope'], 'instrument': info['instrument'],
+                'telescope': tel, 'instrument': inst,
                 'observatory': info['observatory'], 'survey': info['survey'],
                 'source_aliases': point['source_aliases'], 'points': []}
         phot_set['points'].append(point)

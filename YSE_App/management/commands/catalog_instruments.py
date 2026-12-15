@@ -66,6 +66,9 @@ class Command(BaseCommand):
                           '%d Unknown (%d rows)' % (
                               len(rows), totals['use'], totals['use rows'], totals['create'], len(new),
                               totals['create rows'], totals['unknown'], totals['unknown rows']))
+        if totals['review']:
+            self.stdout.write('Held for duplicate instrument review: %d strings (%d rows)' %
+                              (totals['review'], totals['review rows']))
         if not opts['load']:
             return
         if not write:

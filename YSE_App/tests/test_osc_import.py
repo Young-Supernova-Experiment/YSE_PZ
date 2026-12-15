@@ -633,6 +633,45 @@ class OSCWriterTests(TestCase):
                 self.assertEqual(resolver.resolve('', ''), self.unknown)
                 CatalogInstrumentAlias.objects.filter(yse_instrument=camera).delete()
 
+    def test_duplicate_target_is_held_until_alias_identifies_one_camera(self):
+        audit = audit_fields(self.user)
+        rules = instruments.Rules({'rules': [dict(telescope='Combined', target_telescope=self.telescope.name,
+                                                  target_instrument='DuplicateCam')]})
+        counts = Counter({('photometry', 'Combined', ''): 3})
+        stale = instruments.plan(counts, rules)
+        for _ in range(2):
+            camera = Instrument.objects.create(name='DuplicateCam', telescope=self.telescope, **audit)
+        rows = instruments.plan(counts, rules)
+        self.assertEqual(rows[0].action, 'review')
+        self.assertIn('review duplicate', instruments.describe(rows[0]))
+        for planned in (stale, rows):
+            self.assertEqual(instruments.apply_plan(planned, self.user), {'held for review': 1})
+        self.assertEqual(Instrument.objects.filter(name='DuplicateCam').count(), 2)
+        CatalogInstrumentAlias.objects.create(telescope='Combined', instrument='', yse_instrument=camera, **audit)
+        self.assertEqual(instruments.plan(counts, rules)[0].yse_instrument, camera)
+
+    def test_p48_header_camera_is_unambiguous_only_when_one_copy_has_headers(self):
+        from YSE_App.models import ObservationGroup
+
+        audit = audit_fields(self.user)
+        tel = self.telescope
+        tel.name = 'P48'
+        tel.save(update_fields=['name'])
+        rows = [Instrument.objects.create(name='CFH12k', telescope=tel, **audit) for _ in range(2)]
+        counts = Counter({('photometry', 'P48+CFH12k', ''): 2})
+        rules = instruments.Rules.load()
+        self.assertEqual(instruments.plan(counts, rules)[0].action, 'review')
+        self.apply()
+        group = ObservationGroup.objects.create(name='Synthetic P48', **audit)
+        for camera in rows:
+            TransientPhotometry.objects.create(transient=CatalogEntry.objects.get(entry_name=NAME).transient,
+                                               instrument=camera, obs_group=group, **audit)
+            result = instruments.plan(counts, rules)[0]
+            if camera == rows[0]:
+                self.assertEqual(result.yse_instrument, camera)
+            else:
+                self.assertEqual(result.action, 'review')
+
     def test_plan_and_apply_from_a_census(self):
         # #1003: rules first, then an existing instrument of that name, then Telescope/Instrument.
         audit = audit_fields(self.user)
