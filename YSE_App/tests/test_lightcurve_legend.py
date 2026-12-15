@@ -200,7 +200,7 @@ ABOM_COLUMNS = [
     ["LSST u", "LSST g", "LSST y"],
     ["ZTF g", "ZTF r", "ZTF i"],
     ["ATLAS c", "ATLAS o"],
-    ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift u", "Swift B", "Swift V"],
+    ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift U", "Swift B", "Swift V"],
     ["Thacher J", "Thacher H"],
     ["today (61312)"],
 ]
@@ -538,7 +538,7 @@ class LightcurveLegendRenderTests(TestCase):
         columns = legend_columns(blocks)
         self.assertEqual(columns[1], ["DECam g", "DECam r", "DECam i", "DECam z"])
         self.assertEqual(columns[3], ["LSST u", "LSST g", "LSST y"])
-        self.assertEqual(columns[6], ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift u", "Swift B", "Swift V"])
+        self.assertEqual(columns[6], ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift U", "Swift B", "Swift V"])
         # the same order in the flux and summary plots
         for view in ("lightcurveplot_flux", "lightcurveplot_summary"):
             with self.subTest(view=view):

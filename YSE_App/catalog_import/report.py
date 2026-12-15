@@ -131,8 +131,8 @@ PILOT_KINDS = (
     ('superseded_existing', lambda name, p: _decided(p, matching.SUPERSEDED_EXISTING)),
     ('review', lambda name, p: _decided(p, matching.REVIEW)),
     ('kept_existing', lambda name, p: _decided(p, matching.KEPT_EXISTING)),
-    ('host nearer than 20 Mpc', lambda name, p: _host_distance(p) is not None and _host_distance(p) < 20),
-    ('host farther than 20 Mpc', lambda name, p: _host_distance(p) is not None and _host_distance(p) >= 20),
+    ('host at or within 20 Mpc', lambda name, p: _host_distance(p) is not None and _host_distance(p) <= 20),
+    ('host farther than 20 Mpc', lambda name, p: _host_distance(p) is not None and _host_distance(p) > 20),
 )
 
 
@@ -157,12 +157,15 @@ def pilot_candidates(lines: Iterable[dict], skip: Iterable[str] = ()) -> List[tu
         preview, name = line.get('preview'), line.get('entry') or ''
         if not isinstance(preview, dict) or line.get('error') or name in used:
             continue
-        for kind, test in PILOT_KINDS:
+        kinds = PILOT_KINDS
+        if (line.get('counts') or {}).get('photometry_by_kind', {}).keys() == {'limit'}:
+            kinds += (('only limits', lambda n, p: not p.get('action', '').startswith('skip')),)
+        for kind, test in kinds:
             if kind not in picked and test(name, preview):
                 picked[kind] = name
                 used.add(name)
                 break
-    return [(kind, picked.get(kind)) for kind, _ in PILOT_KINDS]
+    return [(kind, picked.get(kind)) for kind, _ in PILOT_KINDS] + [('only limits', picked.get('only limits'))]
 
 
 def write_review_files(lines: List[dict], out_dir: str, *, sample: int = 50, seed: int = 1) -> Dict[str, int]:

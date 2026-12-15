@@ -1850,7 +1850,7 @@ def transient_detail_photometry_fragment(request, transient_id):
     allphotdata = (
         visible_photdata
         .select_related(
-            'band',
+            'band__instrument', 'catalog_info', 'mag_sys',
             'photometry',
             'photometry__instrument',
             'photometry__instrument__telescope',
@@ -1995,7 +1995,7 @@ def transient_detail(request, slug):
             allphotdata = (
                 visible_photdata
                 .select_related(
-                    'band',
+                    'band__instrument', 'catalog_info',
                     'mag_sys',
                     'photometry',
                     'photometry__instrument',
@@ -2389,6 +2389,7 @@ def bulk_photometry_zip_response(user, transients, options=None):
     for transient in transients:
         
         content = ""
+        native = []
         epoch = None
         if options is not None and options.phase_range:
             from YSE_App.services.download_options import transient_reference
@@ -2421,7 +2422,8 @@ def bulk_photometry_zip_response(user, transients, options=None):
                 instrument = data[transient.name]['photometry'][pd]['fields']['instrument'].split(' - ')[1]
 
                 photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, p.id, includeBadData=True).order_by('obs_date')
-                data[transient.name]['photometry'][pd]['data'] = json.loads(serializers.serialize("json", photdata, use_natural_foreign_keys=True))
+                from YSE_App.services.download_stream import serialized_rows
+                data[transient.name]['photometry'][pd]['data'] = serialized_rows(photdata.select_related('catalog_info', 'photometry'))
 
                 for d in data[transient.name]['photometry'][pd]['data']:
                     mjd = date_to_mjd(d['fields']['obs_date'])
@@ -2432,6 +2434,12 @@ def bulk_photometry_zip_response(user, transients, options=None):
                         phase = phase_days(mjd, epoch[0], epoch[1]) if epoch is not None else None
                         if not options.keeps(mjd, d['fields']['band'].split(' - ')[-1], data_quality, phase):
                             n_left_out += 1
+                            continue
+                    osc = d['fields'].get('osc')
+                    if osc:
+                        native.append(json.dumps(dict(osc, mjd=mjd, magnitude=d['fields']['mag'],
+                                                      mag_err=d['fields']['mag_err'])))
+                        if osc.get('limit') or d['fields']['mag'] is None:
                             continue
                     if d['fields']['flux'] and d['fields']['flux_zero_point'] and not d['fields']['mag']:
                         if d['fields']['flux_err']: flux_err = d['fields']['flux_err']
@@ -2479,6 +2487,8 @@ def bulk_photometry_zip_response(user, transients, options=None):
                         skipped.append((transient.name, mjd, d['fields']['band'].split(' - ')[-1], reason))
 
         archive.writestr('%s.csv'%transient.name,content)
+        if native:
+            archive.writestr('%s.osc.jsonl' % transient.name, '\n'.join(native) + '\n')
 
     readme = [
         'YSE-PZ bulk photometry export',

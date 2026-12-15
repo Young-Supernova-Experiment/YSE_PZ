@@ -522,3 +522,43 @@ Without `--tns-file`, `osc_tns_check` asks the TNS API one object at a time, one
 
 Other `import_osc` options: `--limit N`, `--no-spectra`, `--no-tns`, `--match-radius`,
 `--phot-tolerance`, `--spec-tolerance`, `--status`.
+
+## Pilot checks after #1102–#1114
+
+Use the stack variables above. Run 2.2 again and compare the plan before approving 2.3.
+Check both Sánchez spellings, P48+CFH12k, Swift XRT, the generic LCOGT 1m cameras and the
+CfA mappings. Dated aliases take precedence over defaults. A camera change splits a set.
+Bare KEP1 with survey CfA4 follows the CfA4_KEP1 alias.
+
+To supplement missing coordinates, put only public OSC names in a file, one per line.
+Run the following with a new output path. NED receives those names. Keep the cache to resume.
+The command uses the frozen TNS file and writes no database records.
+
+```bash
+"$PY" manage.py osc_positions "$REPORTS/public-names.txt" --cache "$REPORTS/ned.jsonl" --tns-file "$TNS_FILE" --output "$REPORTS/positions.json"
+```
+
+Review the candidate JSON. Require a unique transient identity. The NED rule requires an
+exact cross-identification, type SN and uncertainty at most two arcseconds. A unique TNS
+name can supply a position. Disagreement over two arcseconds between accepted positions
+requires manual review. Keep only verified entries. Add
+`--positions "$REPORTS/positions.json"` to the dry run, import and retries using the same file.
+Only missing coordinate pairs are filled. The source and reference stay with the entry.
+Keep unresolved names in the dry run. A missing-position case should demonstrate a skip
+there. Omit it from the write list until it has a verified position. Preserve filenames
+with spaces by reading the manifest with `mapfile -t files` and passing `"${files[@]}"`.
+
+Review the matches in each preview. An uncertain epoch, missing magnitude or explicit
+limit needs review. Also review magnitude differences over 0.5 mag, uncalibrated spectra and missing wavelength coverage. A reviewed SIMBAD entry can supplement the coordinate JSON with its source and reference. Both reductions of a possible repeated exposure remain downloadable.
+For matching camera families and source pairs the newer primary refereed year wins only
+for repeated isolated same-band pairs within 0.02 days and 0.2 mag with compatible corrections.
+The table labels preferred, alternate and unresolved reductions. Only alternate reductions
+are omitted by default from plots and statistics.
+
+For step 3 check first and last epochs, errorless measurements, upper and lower limits,
+case-sensitive filters, non-optical panels and native units. Compare the downloaded JSON
+OSC fields, SNANA comment records and bulk OSC JSON Lines files. A limit with a known
+zero point exports a native threshold and its equivalent at zero point 27.5. Neither
+threshold is a detection. Verify that uncalibrated spectra show their status and that
+rejected spectra remain muted. Verify the survey-only TNS match, the 20 Mpc boundary,
+and coverage of a limits-only object. Use fresh reports for each run.

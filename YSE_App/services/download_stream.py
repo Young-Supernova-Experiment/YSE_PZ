@@ -32,6 +32,17 @@ def serialized(objects):
     return json.loads(serializers.serialize("json", objects, use_natural_foreign_keys=True))
 
 
+def _serialized_batch(batch):
+    from .catalog_photometry import export_values
+
+    for obj, row in zip(batch, serialized(batch)):
+        if 'catalog_info' in obj._state.fields_cache:
+            values = export_values(obj)
+            if values:
+                row['fields']['osc'] = values
+        yield row
+
+
 def serialized_rows(queryset, batch=None):
     """Each row of ``queryset`` as a serialized dict, in query order, ``batch`` rows in memory at a time."""
     batch = batch or ROW_BATCH
@@ -39,10 +50,10 @@ def serialized_rows(queryset, batch=None):
     for obj in queryset.iterator(chunk_size=batch):
         pending.append(obj)
         if len(pending) >= batch:
-            yield from serialized(pending)
+            yield from _serialized_batch(pending)
             pending = []
     if pending:
-        yield from serialized(pending)
+        yield from _serialized_batch(pending)
 
 
 def buffered(pieces, size=None):
@@ -131,7 +142,7 @@ def data_json_chunks(user, transient_qs, authorized_phot, authorized_spectra, ar
             if n:
                 yield ', '
             photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, p.id, includeBadData=True)
-            rows = serialized_rows(photdata) if photdata is not None else ()
+            rows = serialized_rows(photdata.select_related("catalog_info", "photometry")) if photdata is not None else ()
             yield from _with_data(dumps(head), rows)
         yield ']'
     else:
@@ -220,7 +231,14 @@ def snana_chunks(user, header, phot_sets):
         photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, phot_id, includeBadData=True)
         if photdata is None:
             continue
-        for row in serialized_rows(photdata.order_by('obs_date')):
+        for row in serialized_rows(photdata.select_related('catalog_info', 'photometry').order_by('obs_date')):
+            fields = row['fields']
+            info = fields.get('osc', {})
+            if info and (info.get('limit') or fields['mag'] is None):
+                # Do not let SNANA readers fit limits or non-optical quantities as detections.
+                yield '# OSC ' + dumps(dict(info, mjd=date_to_mjd(fields['obs_date']), magnitude=fields['mag'],
+                                            telescope=telescope, instrument=instrument)) + '\n'
+                continue
             line = snana_obs_line(row['fields'], telescope, instrument)
             if line is not None:
                 yield line

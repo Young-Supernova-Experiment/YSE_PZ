@@ -86,7 +86,7 @@
         <tr>
             <th>Date (UTC)</th>
             <th>MJD</th>
-            <th>Mag</th>
+            <th>Mag or native value</th>
             <th>Mag Error</th>
             <th>Filter</th>
             <th>Instrument</th>
@@ -99,10 +99,19 @@
         <tr>
             <td>{{allphot.obs_date|utcdate}}</td>
             <td>{{allphot.date_to_mjd|floatformat:1}}</td>
-            <td>{{allphot.mag|floatformat:2}}{% if allphot.mag is not None and allphot.mag_sys %} <small class="text-muted yse-mag-sys">{{ allphot.mag_sys }}</small>{% endif %}</td>
+            <td>{% with info=allphot.catalog_info %}
+                {% if info.upperlimit %}Upper limit {% elif info.lowerlimit %}Lower limit {% endif %}
+                {% if allphot.mag == None %}
+                    {% if info.flux != None %}{{ info.flux }}{% if info.e_flux != None %} ± {{ info.e_flux }}{% endif %} {{ info.u_flux }} {% endif %}
+                    {% if info.fluxdensity != None %}{{ info.fluxdensity }}{% if info.e_fluxdensity != None %} ± {{ info.e_fluxdensity }}{% endif %} {{ info.u_fluxdensity }} {% endif %}
+                    {% if info.countrate != None %}{{ info.countrate }}{% if info.e_countrate != None %} ± {{ info.e_countrate }}{% endif %} {{ info.u_countrate }} {% endif %}
+                    {% if info.luminosity != None %}{{ info.luminosity }} {{ info.u_luminosity }} {% endif %}
+                {% endif %}
+                {% if info.extra.yse_reduction %}<small>{{ info.extra.yse_reduction.role }} reduction ({{ info.extra.yse_reduction.year|default:"year unknown" }})</small>{% endif %}
+                {% endwith %}{{allphot.mag|floatformat:2}}{% if allphot.mag is not None and allphot.mag_sys %} <small class="text-muted yse-mag-sys">{{ allphot.mag_sys }}</small>{% endif %}</td>
             <td>{{allphot.mag_err|floatformat:2}}</td>
             <td>{{allphot.band.name}}</td>
-            <td>{{allphot.band.instrument.name}}</td>
+            <td>{{allphot.band.instrument.name}}{% if allphot.catalog_info %}<br><small>{{ allphot.photometry.reference }}</small>{% endif %}</td>
             <td class="yse-data-pis">{{ allphot.photometry.pis.all|join:", "|default:"—" }}</td>
             <td>
                 {% for flag in allphot.quality_mask|phot_mask_flags %}<span class="label label-default yse-mask-bit" title="quality_mask bit">{{ flag }}</span> {% endfor %}

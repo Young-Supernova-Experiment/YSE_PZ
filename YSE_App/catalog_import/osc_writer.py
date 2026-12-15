@@ -163,22 +163,37 @@ def _set_refereed(plan: dict, phot_set: dict) -> bool:
     return any((by_alias.get(a) or {}).get('refereed') for a in phot_set['source_aliases'])
 
 
-def _median_mjd(points) -> Optional[float]:
-    times = sorted(p['mjd'] for p in points)
-    return times[len(times) // 2] if times else None
-
-
 class Planner:
     """Instrument resolution and same-origin matching, shared by the dry run and the writer."""
 
     def __init__(self, resolver: InstrumentResolver, *, phot_tolerance=matching.PHOT_TIME_TOLERANCE,
                  spec_tolerance=matching.SPEC_TIME_TOLERANCE):
         self.resolver = resolver
+        self.skip_headers = ()
+        self.skip_spectra = ()
         self.phot_tolerance = phot_tolerance
         self.spec_tolerance = spec_tolerance
 
+    def split_epochs(self, plan):
+        # A set may straddle a camera change. Resolve only dated aliases per point.
+        result = []
+        for group in plan['photometry_sets']:
+            tel, inst = group['telescope'], group['instrument']
+            if not self.resolver.has_intervals(tel, inst):
+                result.append(group)
+                continue
+            parts = {}
+            for point in group['points']:
+                camera = self.resolver.resolve(tel, inst, point['mjd'])
+                parts.setdefault(camera.pk, []).append(point)
+            result.extend(dict(group, points=points) for points in parts.values())
+        plan['photometry_sets'] = result
+
     def set_instrument(self, phot_set: dict) -> Instrument:
-        return self.resolver.resolve(phot_set['telescope'], phot_set['instrument'], _median_mjd(phot_set['points']))
+        if not phot_set['telescope'] and (phot_set['instrument'] or '').lower() == 'kep1' and (
+                phot_set['survey'] or '').lower() == 'cfa4':
+            return self.resolver.resolve('CfA4_KEP1', '')
+        return self.resolver.resolve(phot_set['telescope'], phot_set['instrument'], phot_set['points'][0]['mjd'])
 
     def spectrum_instrument(self, spectrum: dict) -> Instrument:
         return self.resolver.resolve(spectrum['telescope'], spectrum['instrument'], spectrum['mjd'])
@@ -190,10 +205,14 @@ class Planner:
             inst = self.set_instrument(phot_set)
             refereed[si] = _set_refereed(plan, phot_set)
             for pi, p in enumerate(phot_set['points']):
-                new.append(matching.Obs(key=(si, pi), mjd=p['mjd'], instrument_id=inst.id, band=p['band'], mag=p['mag']))
+                info = p['info']
+                uncertain = (inst.name == 'Unknown' or p['mag'] is None or info['upperlimit'] or info['lowerlimit']
+                             or (info.get('extra') or {}).get('yse_reduction'))
+                new.append(matching.Obs(key=(si, pi), mjd=p['mjd'], instrument_id=inst.id, band=p['band'],
+                                        mag=p['mag'], uncertain=bool(uncertain)))
         found = {}
         if transient is not None and transient.pk:
-            existing = matching.existing_photometry(transient.pk)
+            existing = matching.existing_photometry(transient.pk, self.skip_headers)
             for m in matching.match_photometry(new, existing, self.resolver.unknown().id, tolerance=self.phot_tolerance):
                 found[m.new.key] = m
         return {o.key: (matching.decide(found.get(o.key), refereed[o.key[0]]), found.get(o.key)) for o in new}
@@ -204,10 +223,12 @@ class Planner:
         for i, s in enumerate(plan['spectra']):
             waves = [p[0] for p in s['pixels']]
             new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=self.spectrum_instrument(s).id,
+                                    uncertain=bool(s['info'].get('time_missing') or
+                                                   'NOT_FLUX_CALIBRATED' in s['quality_flags']),
                                     wavelength_min=min(waves), wavelength_max=max(waves)))
         found = {}
         if transient is not None and transient.pk:
-            existing = matching.existing_spectra(transient.pk)
+            existing = matching.existing_spectra(transient.pk, self.skip_spectra)
             for m in matching.match_spectra(new, existing, self.resolver.unknown().id, tolerance=self.spec_tolerance):
                 found[m.new.key] = m
         out = {}
@@ -250,6 +271,11 @@ def preview_entry(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSEC,
     transient, how = match_transient(plan, match_radius)
     resolver = resolver or InstrumentResolver()
     planner = Planner(resolver)
+    # The writer replaces this entry's prior rows before comparing observations.
+    if how == 'imported before':
+        old = CatalogEntry.objects.get(catalog=plan['catalog'], entry_name=plan['entry_name'])
+        planner.skip_headers = list(old.photometry_sets.values_list('photometry_id', flat=True))
+        planner.skip_spectra = list(old.spectra.values_list('spectrum_id', flat=True))
     t = plan['transient']
     out = {'transient': transient, 'instruments': {}, 'photometry': {}, 'spectra': {}, 'host': None}
     if transient is None and (t['ra'] is None or t['dec'] is None):
@@ -257,14 +283,25 @@ def preview_entry(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSEC,
         return out
     out['action'] = 'add data to %s (matched by %s)' % (transient.name, how) if transient else 'create %s' % t['name']
     try:
+        planner.split_epochs(plan)
         for item in plan['photometry_sets']:
             inst = planner.set_instrument(item)
             out['instruments']['%s / %s' % (item['telescope'] or '-', item['instrument'] or '-')] = inst.name
         for item in plan['spectra']:
             inst = planner.spectrum_instrument(item)
             out['instruments']['%s / %s' % (item['telescope'] or '-', item['instrument'] or '-')] = inst.name
-        out['photometry'] = dict(Counter(d for d, _ in planner.photometry_decisions(plan, transient).values()))
-        out['spectra'] = dict(Counter(d for d, _ in planner.spectrum_decisions(plan, transient).values()))
+        out['matches'] = []
+        for kind, decisions in [('photometry', planner.photometry_decisions(plan, transient)),
+                                ('spectra', planner.spectrum_decisions(plan, transient))]:
+            out[kind] = dict(Counter(d for d, _ in decisions.values()))
+            for index, (decision, match) in decisions.items():
+                if match:
+                    out['matches'].append(dict(kind=kind, index=index, decision=decision, weak=match.weak,
+                                               dt_days=match.time_difference,
+                                               delta_mag=(match.new.mag - match.existing.mag
+                                                          if None not in (match.new.mag, match.existing.mag) else None),
+                                               uncertain=bool(
+                                                   match.new.uncertain or match.existing.uncertain)))
     except NoUnknownInstrument as exc:
         out['action'] += ' (cannot resolve instruments: %s)' % exc
     out['host'] = host_check(plan, transient, transient is None)
@@ -347,7 +384,9 @@ class Writer:
     def band(self, instrument: Instrument, name: str) -> PhotometricBand:
         key = (instrument.id, name)
         if key not in self._bands:
-            band = PhotometricBand.objects.filter(instrument=instrument, name=name).order_by('id').first()
+            # A case-insensitive database lookup can return Sloan r for Cousins R.
+            candidates = PhotometricBand.objects.filter(instrument=instrument, name=name).order_by('id')
+            band = next((b for b in candidates if b.name == name), None)
             if band is None:
                 band = PhotometricBand.objects.create(instrument=instrument, name=name, **self.audit)
             self._bands[key] = band
@@ -453,6 +492,7 @@ class Writer:
         if created:
             self._new_transient_host(transient, plan, check)
         n_quantities = self._write_quantities(entry, transient, plan, by_alias)
+        self.planner.split_epochs(plan)
         phot = self._write_photometry(entry, transient, plan, by_alias)
         spec = self._write_spectra(entry, transient, plan, by_alias) if self.with_spectra else {}
         photstat.schedule_recompute(transient.id)
