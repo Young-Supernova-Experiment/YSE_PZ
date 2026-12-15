@@ -6,7 +6,9 @@ rows, no code is copied).  Which points count is decided the way the
 light-curve plot on the detail page draws them (``services.phot_points``,
 the one classification both call, #368):
 
-* **detection**: unflagged point with ``mag`` and ``mag_err`` and either no
+* OSC points use explicit limits. Non-limit magnitudes need no invented error.
+  Alternate reductions stay accessible in the table and downloads.
+* **other detections**: unflagged point with ``mag`` and ``mag_err`` and either no
   flux information or ``mag_err <= 0.36`` (S/N 3), the marker the plot
   draws; a noisier forced-photometry magnitude is not one;
 * **upper limit**: unflagged point with ``flux`` and ``flux_err``,
@@ -300,12 +302,12 @@ def points_by_transient(transient_ids: Sequence[int], point_filter=None) -> Dict
     for example what one viewer may see (``photstat_visibility``).
     """
     ids = list({int(t) for t in transient_ids if t is not None})
+    from .catalog_photometry import reduction
     grouped: Dict[int, List[PhotPoint]] = {tid: [] for tid in ids}
     if not ids:
         return grouped
     for (tid, band_id, band_name, obs_date, mag, mag_err, flux, flux_err, zp, mask, phot_id,
          point_id, catalog, upper, lower, extra) in _phot_rows(ids, point_filter):
-        from .catalog_photometry import reduction
         if reduction(extra) == 'alternate':
             continue
         grouped[tid].append(PhotPoint(

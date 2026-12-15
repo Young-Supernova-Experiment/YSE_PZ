@@ -2423,7 +2423,7 @@ def bulk_photometry_zip_response(user, transients, options=None):
 
                 photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, p.id, includeBadData=True).order_by('obs_date')
                 from YSE_App.services.download_stream import serialized_rows
-                data[transient.name]['photometry'][pd]['data'] = serialized_rows(photdata.select_related('catalog_info'))
+                data[transient.name]['photometry'][pd]['data'] = serialized_rows(photdata.select_related('catalog_info', 'photometry'))
 
                 for d in data[transient.name]['photometry'][pd]['data']:
                     mjd = date_to_mjd(d['fields']['obs_date'])

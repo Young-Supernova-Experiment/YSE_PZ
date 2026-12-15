@@ -549,7 +549,7 @@ there. Omit it from the write list until it has a verified position. Preserve fi
 with spaces by reading the manifest with `mapfile -t files` and passing `"${files[@]}"`.
 
 Review the matches in each preview. An uncertain epoch, missing magnitude or explicit
-limit needs review. Both reductions of a possible repeated exposure remain downloadable.
+limit needs review. Also review magnitude differences over 0.5 mag, uncalibrated spectra and missing wavelength coverage. A reviewed SIMBAD entry can supplement the coordinate JSON with its source and reference. Both reductions of a possible repeated exposure remain downloadable.
 For matching camera families and source pairs the newer primary refereed year wins only
 for repeated isolated same-band pairs within 0.02 days and 0.2 mag with compatible corrections.
 The table labels preferred, alternate and unresolved reductions. Only alternate reductions

@@ -4,7 +4,8 @@ from . import phot_points
 
 
 def reduction(extra):
-    return ((extra or {}).get('yse_reduction') or {}).get('role')
+    metadata = extra.get('yse_reduction') if isinstance(extra, dict) else None
+    return metadata.get('role') if isinstance(metadata, dict) else None
 
 
 def alternate(p):
@@ -57,6 +58,8 @@ def export_values(p):
         return None
     values = {field.name: getattr(info, field.name) for field in info._meta.fields
               if not field.is_relation and getattr(info, field.name) is not None}
+    if p.photometry.reference:
+        values['reference'] = p.photometry.reference
     if direction(info):
         values['limit'] = direction(info)
         flux = threshold(p.mag, info.zeropoint)

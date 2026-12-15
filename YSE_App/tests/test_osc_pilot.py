@@ -81,6 +81,14 @@ class PilotTests(SimpleTestCase):
         self.assertEqual(plan['extra']['yse_position']['source'], 'NED')
         self.assertEqual(plan['transient']['dec'], 3)
 
+    def test_supplement_rejects_out_of_range_coordinates(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile(mode='w') as handle:
+            handle.write('{"SN2099abc":{"source":"SIMBAD","ra":360,"dec":0}}')
+            handle.flush()
+            with self.assertRaises(ValueError):
+                positions.read(handle.name)
+
     def test_cached_positions(self):
         import tempfile
         from unittest.mock import Mock

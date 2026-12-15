@@ -40,7 +40,7 @@ def read(path):
     with open(path, encoding='utf-8') as handle:
         rows = json.load(handle)
     for row in rows.values():
-        if (row['source'] not in ('NED', 'TNS') or not 0 <= row['ra'] < 360
+        if (row['source'] not in ('NED', 'TNS', 'SIMBAD') or not 0 <= row['ra'] < 360
                 or not -90 <= row['dec'] <= 90 or not math.isfinite(row['ra'])):
             raise ValueError('Invalid OSC coordinate supplement')
     return rows

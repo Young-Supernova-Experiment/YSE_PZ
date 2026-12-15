@@ -142,7 +142,7 @@ def data_json_chunks(user, transient_qs, authorized_phot, authorized_spectra, ar
             if n:
                 yield ', '
             photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, p.id, includeBadData=True)
-            rows = serialized_rows(photdata.select_related("catalog_info")) if photdata is not None else ()
+            rows = serialized_rows(photdata.select_related("catalog_info", "photometry")) if photdata is not None else ()
             yield from _with_data(dumps(head), rows)
         yield ']'
     else:
@@ -231,7 +231,7 @@ def snana_chunks(user, header, phot_sets):
         photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, phot_id, includeBadData=True)
         if photdata is None:
             continue
-        for row in serialized_rows(photdata.select_related('catalog_info').order_by('obs_date')):
+        for row in serialized_rows(photdata.select_related('catalog_info', 'photometry').order_by('obs_date')):
             fields = row['fields']
             info = fields.get('osc', {})
             if info and (info.get('limit') or fields['mag'] is None):

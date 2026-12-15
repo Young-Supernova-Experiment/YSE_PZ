@@ -1568,8 +1568,14 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
         .order_by('-modified_date')
     )
     phot_rows = [p for p in photdata.select_related('catalog_info') if not catalog_phot.alternate(p)]
+    fit_rows = {}
+    if bazin:
+        for p in phot_rows:
+            if p.mag_err is not None and catalog_phot.detected(p) and not _phot_flagged(p):
+                fit_rows.setdefault(p.band_id, []).append((date_to_mjd(p.obs_date), p.mag, p.mag_err))
     phot_rows = _downsample_phot_rows_for_display([
-        p for p in phot_rows if p.mag is not None or catalog_phot.limit(p) is not None])
+        p for p in phot_rows if catalog_phot.detected(p) or catalog_phot.limit(p) is not None
+        or (p.mag is not None and catalog_phot.direction(getattr(p, 'catalog_info', None)) == 'lower')])
     if not phot_rows:
         return django.http.HttpResponse('')
 
@@ -1704,12 +1710,11 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
         legend_it.append((legend_label, [p_det], _band_column_key(band_obj)))
         if bazin:
             # unflagged detections only (the statistics' rule, #84)
-            iFit = iPlot & np.isfinite(mag_errs.astype(float))
-            bazin_series.append(dict(
-                label=legend_label, band_name=bn, color=color, leader=p_det,
-                mjd=mjds[iFit].astype(float), mag=mags[iFit].astype(float),
-                magerr=mag_errs[iFit].astype(float),
-            ))
+            samples = fit_rows.get(band_id, [])
+            if samples:
+                fit_mjd, fit_mag, fit_err = np.asarray(samples, dtype=float).T
+                bazin_series.append(dict(label=legend_label, band_name=bn, color=color, leader=p_det,
+                                         mjd=fit_mjd, mag=fit_mag, magerr=fit_err))
 
     today = Time(datetime.datetime.today()).mjd
     x_end = np.max(mjds) + 10
@@ -1866,8 +1871,6 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
     directions = []
     mjd, date, magsys, flux, fluxerr = (np.array([]) for _ in range(5))
     band, bandstr, bandcolor, bandsym, data_quality = (np.array([]) for _ in range(5))
-    upperlimmjd,upperlimdate,upperlimmag,upperlimband,upperlimbandstr,upperlimbandcolor,upperlimmagsys = \
-        np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),np.array([])
     limmjd = None
     flagged = []
 
@@ -1926,12 +1929,8 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
 
     colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
     count = 0
-    allband = np.append(band,upperlimband)
-    allbandstr = np.append(bandstr,upperlimbandstr)
-    allbandcolor = np.append(bandcolor,upperlimbandcolor)
-    allbandsym = np.append(bandsym,[None]*len(upperlimbandcolor))
-    bandunq,idx = np.unique(allbandstr,return_index=True)
-    series_order = _legend_series_order(allband[idx])
+    bandunq,idx = np.unique(bandstr,return_index=True)
+    series_order = _legend_series_order(band[idx])
     bandunq, idx = bandunq[series_order], idx[series_order]
 
     TOOLTIPS = [
@@ -1947,7 +1946,7 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
     flagged = np.array(flagged, dtype=bool)
     legend_it = []
     flagged_pairs, n_flagged = [], 0
-    for bs,b,bc,bsym in zip(bandunq,allband[idx],allbandcolor[idx],allbandsym[idx]):
+    for bs,b,bc,bsym in zip(bandunq,band[idx],bandcolor[idx],bandsym[idx]):
         raw_band_name = b.name if hasattr(b, 'name') else str(bs)
         short_filter = display_filter_label(raw_band_name)
         tel_label = telescope_display_name(

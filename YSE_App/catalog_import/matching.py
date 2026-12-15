@@ -184,6 +184,9 @@ def decide(match: Optional[Match], refereed: bool) -> str:
         return NEW
     if match.new.uncertain or match.existing.uncertain:
         return REVIEW
+    if (match.new.mag is not None and match.existing.mag is not None
+            and abs(match.new.mag - match.existing.mag) > WEAK_MAG_TOLERANCE):
+        return REVIEW
     if not refereed:
         return KEPT_EXISTING
     return REVIEW if match.weak else SUPERSEDED_EXISTING
@@ -212,7 +215,7 @@ def existing_spectra(transient_id: int, exclude_ids: Iterable[int] = ()) -> List
     spectra = list(TransientSpectrum.objects.filter(transient_id=transient_id).exclude(id__in=list(exclude_ids))
                    .values_list('id', 'obs_date', 'instrument_id', 'catalog_info__time_missing'))
     ranges = wavelength_ranges(s[0] for s in spectra)
-    return [Obs(key=sid, mjd=_mjd(obs_date), instrument_id=inst, uncertain=bool(missing),
+    return [Obs(key=sid, mjd=_mjd(obs_date), instrument_id=inst, uncertain=bool(missing or not ranges.get(sid)),
                 wavelength_min=ranges.get(sid, (None, None))[0], wavelength_max=ranges.get(sid, (None, None))[1])
             for sid, obs_date, inst, missing in spectra]
 

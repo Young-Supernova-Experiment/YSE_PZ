@@ -538,6 +538,17 @@ class OSCWriterTests(TestCase):
         self.assertEqual(match.catalog_record['mag'], 15.2)
         self.assertEqual(TransientPhotData.objects.filter(photometry__transient=existing).count(), 5)  # 4 OSC + ours
 
+    def test_reimport_preview_and_large_photometric_difference(self):
+        t = create_minimal_transient(self.user, name='2099zz', ra=150.0, dec=-30.5)
+        old = _existing_point(self.user, t, self.nocam, 88000.505, mag=18.)
+        result = self.apply()
+        self.assertEqual(result['photometry']['review'], 1)
+        old.refresh_from_db()
+        self.assertFalse(old.quality_mask & int(PhotFlag.REJECTED))
+        preview = preview_entry(osc.parse_entry(NAME, entry()))
+        self.assertEqual(preview['photometry'], result['photometry'])
+        self.assertEqual(preview['spectra'], result['spectra'])
+
     def test_reimport_replaces_its_own_rows(self):
         self.apply()
         t = Transient.objects.get(name='2099zz')
@@ -583,6 +594,8 @@ class OSCWriterTests(TestCase):
         CatalogInstrumentAlias.objects.create(telescope='P48', instrument='', mjd_max=58194, yse_instrument=ptf, **audit)
         CatalogInstrumentAlias.objects.create(telescope='p48', instrument='', mjd_min=58194, yse_instrument=ztf, **audit)
         resolver = instruments.InstrumentResolver()
+        self.assertEqual(resolver.resolve('P48', None, 58193.99), ptf)
+        self.assertEqual(resolver.resolve('P48', None, 58194.01), ztf)
         self.assertEqual(resolver.resolve('P48', None, 56000), ptf)
         self.assertEqual(resolver.resolve('P48', None, 59000), ztf)
         self.assertEqual(resolver.resolve(None, 'Nowhere 1m - NoCam'), self.nocam)

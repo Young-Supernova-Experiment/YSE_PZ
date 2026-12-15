@@ -169,6 +169,8 @@ class Planner:
     def __init__(self, resolver: InstrumentResolver, *, phot_tolerance=matching.PHOT_TIME_TOLERANCE,
                  spec_tolerance=matching.SPEC_TIME_TOLERANCE):
         self.resolver = resolver
+        self.skip_headers = ()
+        self.skip_spectra = ()
         self.phot_tolerance = phot_tolerance
         self.spec_tolerance = spec_tolerance
 
@@ -204,13 +206,13 @@ class Planner:
             refereed[si] = _set_refereed(plan, phot_set)
             for pi, p in enumerate(phot_set['points']):
                 info = p['info']
-                uncertain = (p['mag'] is None or info['upperlimit'] or info['lowerlimit']
+                uncertain = (inst.name == 'Unknown' or p['mag'] is None or info['upperlimit'] or info['lowerlimit']
                              or (info.get('extra') or {}).get('yse_reduction'))
                 new.append(matching.Obs(key=(si, pi), mjd=p['mjd'], instrument_id=inst.id, band=p['band'],
                                         mag=p['mag'], uncertain=bool(uncertain)))
         found = {}
         if transient is not None and transient.pk:
-            existing = matching.existing_photometry(transient.pk)
+            existing = matching.existing_photometry(transient.pk, self.skip_headers)
             for m in matching.match_photometry(new, existing, self.resolver.unknown().id, tolerance=self.phot_tolerance):
                 found[m.new.key] = m
         return {o.key: (matching.decide(found.get(o.key), refereed[o.key[0]]), found.get(o.key)) for o in new}
@@ -221,11 +223,12 @@ class Planner:
         for i, s in enumerate(plan['spectra']):
             waves = [p[0] for p in s['pixels']]
             new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=self.spectrum_instrument(s).id,
-                                    uncertain=bool(s['info'].get('time_missing')),
+                                    uncertain=bool(s['info'].get('time_missing') or
+                                                   'NOT_FLUX_CALIBRATED' in s['quality_flags']),
                                     wavelength_min=min(waves), wavelength_max=max(waves)))
         found = {}
         if transient is not None and transient.pk:
-            existing = matching.existing_spectra(transient.pk)
+            existing = matching.existing_spectra(transient.pk, self.skip_spectra)
             for m in matching.match_spectra(new, existing, self.resolver.unknown().id, tolerance=self.spec_tolerance):
                 found[m.new.key] = m
         out = {}
@@ -268,6 +271,11 @@ def preview_entry(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSEC,
     transient, how = match_transient(plan, match_radius)
     resolver = resolver or InstrumentResolver()
     planner = Planner(resolver)
+    # The writer replaces this entry's prior rows before comparing observations.
+    if how == 'imported before':
+        old = CatalogEntry.objects.get(catalog=plan['catalog'], entry_name=plan['entry_name'])
+        planner.skip_headers = list(old.photometry_sets.values_list('photometry_id', flat=True))
+        planner.skip_spectra = list(old.spectra.values_list('spectrum_id', flat=True))
     t = plan['transient']
     out = {'transient': transient, 'instruments': {}, 'photometry': {}, 'spectra': {}, 'host': None}
     if transient is None and (t['ra'] is None or t['dec'] is None):
@@ -289,7 +297,10 @@ def preview_entry(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSEC,
             for index, (decision, match) in decisions.items():
                 if match:
                     out['matches'].append(dict(kind=kind, index=index, decision=decision, weak=match.weak,
-                                               dt_days=match.time_difference, uncertain=bool(
+                                               dt_days=match.time_difference,
+                                               delta_mag=(match.new.mag - match.existing.mag
+                                                          if None not in (match.new.mag, match.existing.mag) else None),
+                                               uncertain=bool(
                                                    match.new.uncertain or match.existing.uncertain)))
     except NoUnknownInstrument as exc:
         out['action'] += ' (cannot resolve instruments: %s)' % exc
