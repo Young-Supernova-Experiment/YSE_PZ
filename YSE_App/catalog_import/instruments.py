@@ -86,7 +86,12 @@ class InstrumentResolver:
         from YSE_App.models import Instrument
 
         table = self._alias_table()
-        for variant in string_variants(telescope, instrument):
+        variants = string_variants(telescope, instrument)
+        # #1096: An accent-insensitive MySQL alias load can retain just one spelling.
+        tel, inst = variants[0]
+        if self.catalog == 'OSC' and not inst and tel in ('sanchez', 'sánchez'):
+            variants.append(('sánchez' if tel == 'sanchez' else 'sanchez', ''))
+        for variant in variants:
             if variant == ('', ''):
                 continue
             for lo, hi, inst in table.get(variant, ()):

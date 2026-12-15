@@ -570,6 +570,19 @@ class OSCWriterTests(TestCase):
         self.assertEqual(resolver.resolve(None, 'Nowhere 1m - NoCam'), self.nocam)
         self.assertEqual(resolver.resolve('Elsewhere', 'Nothing'), self.unknown)
 
+    def test_sanchez_with_one_stored_spelling(self):
+        # Simulate a database that retains only one of the two alias strings.
+        for stored in ('Sanchez', 'Sánchez'):
+            with self.subTest(stored=stored):
+                counts = Counter({('photometry', stored, ''): 1})
+                instruments.apply_plan(instruments.plan(counts, instruments.Rules.load()), self.user)
+                resolver = instruments.InstrumentResolver()
+                camera = resolver.resolve('Sánchez', None)
+                self.assertEqual(camera, resolver.resolve('Sanchez', ''))
+                self.assertEqual((camera.telescope.name, camera.name), ('Carlos Sánchez Telescope', 'Unknown'))
+                self.assertEqual(resolver.resolve('', ''), self.unknown)
+                CatalogInstrumentAlias.objects.filter(yse_instrument=camera).delete()
+
     def test_plan_and_apply_from_a_census(self):
         # #1003: rules first, then an existing instrument of that name, then Telescope/Instrument.
         audit = audit_fields(self.user)
