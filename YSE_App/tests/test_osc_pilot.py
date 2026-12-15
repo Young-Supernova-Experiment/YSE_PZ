@@ -1,0 +1,151 @@
+"""OSC pilot regressions. All users, names, addresses and measurements are synthetic."""
+from types import SimpleNamespace as Row
+
+from django.test import SimpleTestCase
+
+from YSE_App.catalog_import import instruments, matching, osc, positions, report, tns_public
+from YSE_App.common.filter_display import display_filter_label, telescope_display_name, telescope_display_symbol
+from YSE_App.common.quality_mask import SpecFlag
+from YSE_App.services import catalog_photometry as phot, photstat
+
+
+class PilotTests(SimpleTestCase):
+    def test_dense_series_preserves_endpoints_sparse_band_and_discovery(self):
+        from YSE_App.view_utils import _downsample_phot_rows_for_display
+
+        for n in (3001, 5999, 6001):
+            rows = [Row(obs_date=i, discovery_point=i == 51, band_id=int(i == 40)) for i in range(n)]
+            shown = _downsample_phot_rows_for_display(rows, 3000)
+            self.assertEqual(len(shown), 3000)
+            self.assertTrue({0, 40, 51, n-1} <= {p.obs_date for p in shown})
+
+    def test_linear_reference_preserved_and_download_uses_magnitude(self):
+        from YSE_App.services.download_stream import snana_obs_line
+
+        raw = dict(time=80000, magnitude=15, fluxdensity=100, zeropoint=1e8, band='B')
+        point = osc._parse_phot_point(raw, [])
+        self.assertEqual(point['info']['zeropoint'], 1e8)
+        self.assertEqual(point['flux_zero_point'], 20)
+        self.assertIsNone(osc.magnitude_zero_point(15, 1e8, 10))
+        self.assertIsNone(osc.magnitude_zero_point(15, 1e8, None))
+        fields = dict(osc={'zeropoint': 1e8}, obs_date='2099-01-01T00:00:00Z', data_quality=[],
+                      flux=100, flux_zero_point=1e8, mag=15, mag_err=None, mag_sys='AB', band='Example - B')
+        line = snana_obs_line(fields, 'Example', 'Camera')
+        self.assertEqual(float(line.split()[3]), 1e5)
+        fields['osc']['limit'] = 'upper'
+        self.assertIsNone(snana_obs_line(fields, 'Example', 'Camera'))
+
+    def test_labels(self):
+        for band in ('U', 'u', 'R', 'r', 'I', 'i'):
+            self.assertEqual(display_filter_label(band), band)
+        self.assertEqual(telescope_display_symbol('Thacher-Cam', None, 'Thacher'), 'circle_cross')
+        self.assertEqual(telescope_display_name('PTF', 'P48'), 'PTF')
+        self.assertEqual(telescope_display_name('ZTF-Cam', 'P48'), 'ZTF')
+        self.assertEqual(telescope_display_name('Example', 'LCO-Clay'), 'LCO-Clay')
+        rules = instruments.Rules.load()
+        for tel, inst in [('P48+CFH12k', ''), ('P48', 'CFH12K'), ('Palomar 48-in', 'CFH12k')]:
+            self.assertEqual(rules.rule_target(tel, inst)[:2], ('P48', 'CFH12k'))
+        self.assertIsNone(rules.rule_target('LCO 1 m', ''))
+        self.assertIsNone(rules.rule_target('', 'CFH12K'))
+        self.assertEqual(rules.rule_target('', 'Swift XRT').instrument, 'XRT')
+        self.assertEqual(rules.rule_target('LCO-1m', 'Sinistro').telescope, 'LCOGT 1m')
+
+    def test_photometry_census_and_import_use_the_same_provenance(self):
+        data = {'sources': [{'alias': str(i), 'bibcode': ref} for i, ref in enumerate((
+            '2016AJ....151...33G', '2017arXiv171102671A', '2012ApJ...745...70P',
+            '2012ApJ...760L..33B', '2016MNRAS.459.1039T'), 1)], 'photometry': []}
+        cases = [
+            ('LCO-1m', '', 52700, 'V', '1', 'Swope', 'Unknown'),
+            ('LCO-1m', '', 57300, 'V', '2', 'LCOGT 1m', 'Unknown'),
+            ('LCO 1 m', '', 57300, 'V', '1', '', ''),
+            ('LCO 1.0m', '', 52700, 'V', '1,2', '', ''),
+            ('Swift', 'WISE', 55223, 'W1', '3', 'WISE', 'WISE'),
+            ('WISE', '', 56140, 'B', '4', 'Wise Observatory', 'PI'),
+            ('', 'CFH12K', 56000, 'R', '5', 'P48', 'CFH12k'),
+            ('', 'CFH12K', 52000, 'R', '5', '', ''),
+        ]
+        for tel, inst, time, band, source, expected_tel, expected_inst in cases:
+            data['photometry'].append(dict(telescope=tel, instrument=inst, time=time, band=band,
+                                           magnitude=19, source=source))
+        plan = osc.parse_entry('Synthetic', data)
+        from collections import Counter
+
+        expected = Counter(('photometry', t, i) for *_, t, i in cases)
+        self.assertEqual(instruments.census([('Synthetic', data)]), expected)
+        self.assertEqual(Counter(('photometry', g['telescope'] or '', g['instrument'] or '')
+                                 for g in plan['photometry_sets'] for p in g['points']), expected)
+        self.assertEqual(plan['photometry_sets'][0]['points'][0]['info']['telescope'], 'LCO-1m')
+
+    def test_limits_and_missing_errors(self):
+        p = photstat.PhotPoint(1, 1, mag=20, catalog=True, upper=True)
+        self.assertFalse(photstat.is_detection(p))
+        self.assertEqual(photstat.limiting_mag(p), 20)
+        self.assertIsNone(phot.threshold(20, None))
+        self.assertEqual(phot.threshold(20, 25), 100)
+        self.assertEqual(phot.threshold(0, 0), 1)
+        p.upper = False
+        self.assertTrue(photstat.is_detection(p))
+        p.catalog = False
+        self.assertFalse(photstat.is_detection(p))
+
+    def test_preferred_and_ambiguous_reductions(self):
+        data = {'sources': [{'alias': str(i), 'bibcode': '%dMNRAS.123..456A' % (2090+i)} for i in (1, 2)],
+                'photometry': [dict(time=90000+n, band='R', telescope=tel, magnitude=15+i/100, source=str(i))
+                               for i, tel in [(1, 'KAIT'), (2, 'kait4')] for n in range(3)]}
+        def roles():
+            plan = osc.parse_entry('SN2099abc', data)
+            return [phot.reduction(s['points'][0]['info']['extra']) for s in plan['photometry_sets']]
+        self.assertEqual(roles(), ['alternate', 'preferred'])
+        data['sources'][1]['secondary'] = True
+        self.assertEqual(roles(), ['review', 'review'])
+        data['photometry'][0]['band'] = 'r'
+        self.assertEqual(roles(), [None, None])
+
+    def test_missing_time_and_calibration(self):
+        from YSE_App.view_utils import _spectrum_display
+
+        m = matching.Match(matching.Obs('new', 10, 1, uncertain=True), matching.Obs('old', 10, 1), False, 0)
+        for refereed in (False, True):
+            self.assertEqual(matching.decide(m, refereed), matching.REVIEW)
+        s = Row(quality_mask=int(SpecFlag.NOT_FLUX_CALIBRATED), catalog_info=Row(u_fluxes='Uncalibrated'))
+        self.assertEqual(_spectrum_display(s), 'uncalibrated')
+        s.quality_mask |= int(SpecFlag.REJECTED)
+        self.assertEqual(_spectrum_display(s), 'flagged')
+
+    def test_position_requires_transient_and_no_conflict(self):
+        ned = dict(names='SN 2099abc', types='SN', ra='45', dec='3', unc='0.3')
+        empty = tns_public.PublicObjects([])
+        self.assertIsNone(positions.candidate('SN2099abc', dict(ned, types='G'), empty))
+        self.assertIsNone(positions.candidate('SN2099xyz', ned, empty))
+        row = positions.candidate('SN2099abc', ned, empty)
+        self.assertEqual(row['ra'], 45)
+        objects = tns_public.PublicObjects([{'name': '2099abc', 'ra': '40', 'declination': '4'}])
+        self.assertIsNone(positions.candidate('SN2099abc', ned, objects))
+        plan = dict(entry_name='SN2099abc', transient=dict(ra=None, dec=None))
+        positions.supplement(plan, {'SN2099abc': row})
+        self.assertEqual(plan['extra']['yse_position']['source'], 'NED')
+        self.assertEqual(plan['transient']['dec'], 3)
+
+    def test_supplement_rejects_out_of_range_coordinates(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile(mode='w') as handle:
+            handle.write('{"SN2099abc":{"source":"SIMBAD","ra":360,"dec":0}}')
+            handle.flush()
+            with self.assertRaises(ValueError):
+                positions.read(handle.name)
+
+    def test_cached_positions(self):
+        import tempfile
+        from unittest.mock import Mock
+        client = Mock()
+        client.overview.return_value = [dict(ptype='SN', CrossID_list='SN 2099abc', equ_j2000_lon='5',
+                                             equ_j2000_lat='1', unc_sma='1')]
+        with tempfile.TemporaryDirectory() as directory:
+            for _ in range(2):
+                rows = positions.collect(['SN2099abc'], directory + '/cache', client, tns_public.PublicObjects([]))
+                self.assertEqual(rows['SN2099abc']['ra'], 5)
+            client.overview.assert_called_once_with('SN2099abc')
+
+    def test_only_limits(self):
+        rows = [dict(entry='Example', counts={'photometry_by_kind': {'limit': 2}}, preview={'action':'create'})]
+        self.assertEqual(dict(report.pilot_candidates(rows))['only limits'], 'Example')

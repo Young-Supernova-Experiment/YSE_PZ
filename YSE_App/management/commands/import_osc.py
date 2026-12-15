@@ -34,13 +34,14 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from YSE_App.catalog_import import guard, matching, osc, osc_fetch
+from YSE_App.catalog_import import guard, matching, osc, osc_fetch, positions
 
 
 class Command(BaseCommand):
     help = 'Import Open Supernova Catalog entries (dry run unless --apply).'
 
     def add_arguments(self, parser):
+        parser.add_argument('--positions', help='Reviewed JSON of supplemental positions for unlocated OSC entries.')
         parser.add_argument('paths', nargs='*', help='Entry files (.json, .json.gz) or directories of them.')
         parser.add_argument('--fetch', nargs='+', default=[], metavar='NAME',
                             help='Download these entries from GitHub first (e.g. SN2011fe or 2011fe).')
@@ -86,6 +87,7 @@ class Command(BaseCommand):
             guard.check(opts, opts['apply'], self.stdout)
         if opts['revert']:
             return self._revert(opts)
+        supplements = positions.read(opts['positions']) if opts['positions'] else {}
         self.apply = opts['apply']
         sources = [(path, None) for path in opts['paths']]
         if opts['fetch']:
@@ -132,6 +134,7 @@ class Command(BaseCommand):
                         continue
                     try:
                         plan = osc.parse_entry(name, entry, origin=origin)
+                        positions.supplement(plan, supplements)
                     except Exception as exc:  # noqa: BLE001 - a malformed entry must not stop the run
                         self._failed(key, origin, 'parse', repr(exc))
                         continue

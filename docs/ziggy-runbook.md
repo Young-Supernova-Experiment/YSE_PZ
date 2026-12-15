@@ -975,6 +975,23 @@ The deploy also adds `manage.py host_redshifts` (the backfill, dry run by defaul
 
 **Before any `--apply`:** a host redshift that someone entered by hand and that must stay should be marked as an override first (`<PYTHON> manage.py redshift_override --host <id> --z <z>`). Older rows have no source, so NED and DESI rank above them.
 
+**Targeted and full TNS checks** (#1086). Run one command at a time in the service environment.
+Preview contacts TNS but writes nothing. Named checks skip recent syncs by default.
+
+```bash
+<PYTHON> manage.py tns_resync --names 2026aaa,2026aab --skip-synced-days 0
+<PYTHON> manage.py tns_resync --names-file <ABSOLUTE_NAMES_FILE>
+<PYTHON> manage.py tns_resync --name-range 2026aaa-2026aba
+<PYTHON> manage.py tns_resync --all
+<PYTHON> manage.py tns_resync --all --confirm-all --chunk-size 50 --max 50
+```
+
+**Warning** Full mode includes recently synced local TNS targets. The unconfirmed command must stop after the estimate.
+Check the first 50 and request totals before increasing or removing the cap. Add `--apply` to write, starting from the beginning after a preview.
+Resume the same mode with `--after-pk` from the last complete batch. Review errors separately.
+The names file accepts one target per line, ignores blank and comment lines and resolves aliases.
+Use `--import-missing` explicitly for new objects.
+
 **Backfill, per database (both test stacks share one), dry run first:**
 
 ```bash
@@ -3062,11 +3079,50 @@ cd <STACK_DIR> && <STACK_PYTHON> manage.py https_urls
 ```
 **Expected:** `applied: N URLs rewritten, M left on http`; running it again prints `0 URLs rewritten`. yse\_test and yse\_experimental share one database, so run it once for both. No migration; modified dates are not touched.
 
-**(4) Hosts that still use http (recheck from Ziggy now and then).** `skyvision.caltech.edu` (refuses https) and `schedule.ztf.uw.edu` (certificate for another name) are used by the ZTF scheduler; `datastore.ipp.ifa.hawaii.edu` by the YSE forced-photometry cron. Test each:
-```bash
-for h in skyvision.caltech.edu schedule.ztf.uw.edu datastore.ipp.ifa.hawaii.edu; do echo $h; curl -sS -o /dev/null -w '%{http_code}\n' "https://$h/"; done
-```
-**Expected:** a three-digit code without a certificate error. If a host works, set it in `settings.ini` under `[ztf]` (`obs_summary_url`, `schedule_url`; the defaults are the http URLs) or, for the datastore, the `[yse] stamp` / `detectability` keys (the template now shows https; Ziggy's own `settings.ini` is not changed by the deploy).
+**(4) ZTF scheduler hosts.** Check the actual HTTPS resources before changing
+`[ztf]` settings `obs_summary_url` or `schedule_url`. For Pan-STARRS results
+follow the checks below.
+
+### Pan-STARRS result downloads
+
+Until configured, anonymous results still use the original HTTP store.
+A configured HTTPS store never falls back to HTTP.
+
+1. Ask the operator for the HTTPS base, including the path before the
+   two collections. Use one completed photometry job and one completed stamp
+   job with their actual FITS filenames. In Bash set the following locally.
+
+   ```bash
+   base='<HTTPS_RESULTS_BASE>'
+   phot='<PHOTOMETRY_JOB>'
+   stamp='<STAMP_JOB>'
+   phot_file='<PHOTOMETRY_FITS>'
+   stamp_file='<STAMP_FITS>'
+   ```
+
+2. Check the actual resources from the cron host. Do not supply credentials.
+   A certificate check or a response from the server root alone is insufficient.
+
+   ```bash
+   for path in "pstampresults/$phot/" "pstampresults/$phot/$phot_file" \
+               "yse-pstamp-results/$stamp/results.mdc" "yse-pstamp-results/$stamp/$stamp_file"
+   do
+       curl --proto '=https' --max-time 90 --silent --show-error --output /dev/null \
+          --write-out '%{http_code} %{size_download}\n' "${base%/}/$path"
+   done
+   ```
+
+   Expect four HTTP 200 responses with nonzero byte counts. Stop on a
+   redirect, TLS failure, missing result or access denial. Ask the provider
+   to confirm the final endpoint and the cron host's access.
+
+3. Once verified, add `PSTAMP_RESULTS_BASE = <HTTPS_RESULTS_BASE>` under
+   `[site_settings]` in the affected stack's `settings.ini`, or set
+   `YSE_PSTAMP_RESULTS_BASE` in the cron environment. The environment wins.
+   Do not copy another stack's settings. Confirm that the next scheduled
+   job retrieves both FITS products and processes the stamp manifest.
+   The existing `[yse]` stamp and detectability options do not select this base.
+
 `plpsipp1v.stsci.edu`, `antares.noao.edu` and `api.keplerscience.org` no longer resolve; the code now points at `ps1images.stsci.edu`, the ANTARES host `api.antares.noirlab.edu` and https for Kepler (`[main] kepler_api_endpoint` overrides it). If Ziggy's `settings.ini` has `antaresapi=http://antares.noao.edu/api`, replace it with the template's `https://api.antares.noirlab.edu/v1` and test one ANTARES cron run.
 
 <a id="staff-mfa"></a>
@@ -3798,8 +3854,35 @@ deployments to finish. Keep the checkout idle until verification.
    Deploy Stack for the target tip with the guard in place. Confirm that
    deployment and its login smoke test both pass before ending maintenance.
 
+## WISeREP public spectra (#1087, #1088)
+
+Use only after confirming permission, rate limits, newest-first ordering and the export column names with the provider. See https://www.wiserep.org/content/wiserep-getting-started . Anonymous ZIP must contain a single TSV with spectrum ID, object name, UTC observation date, instrument and ASCII filename. Use observed spectra in Angstroms, flux and optional flux error only. Verify these assumptions before writes. Never use private exports.
+
+Optional authenticated retrieval requires an active generic WISeREP credential with service slug `wiserep` usable by the ingest account. Set `YSE_WISEREP_CREDENTIAL_NAME` to its label only. Use the provider-issued personal_api_key for downloads. Authenticated ZIP files stay in memory. Every row needs an explicit release indicator. Disable URL debugging and keep request URLs out of logs. Unset the label for anonymous downloads.
+
+Set `YSE_WISEREP_STATE_DIR` to the same private absolute directory for the command, cron and job worker on one stack. Use a separate directory for each database.
+
+```bash
+install -d -m 700 "$YSE_WISEREP_STATE_DIR"
+<PYTHON> manage.py wiserep_backfill --public-export <PUBLIC_ZIP>
+<PYTHON> manage.py wiserep_backfill --page 0
+<PYTHON> manage.py wiserep_backfill --page 0 --apply --database <DB_NAME>
+```
+
+Preview one page, inspect counts and review exclusions before applying. Repeat with the printed next page, stopping at an empty page. An immediate replay should add zero rows. Cached previews last one hour. Allow at least 15 minutes between requests. Keep the cron off following the observed HTTP 403. Authorization errors pause remote retrieval in the state file until an operator clears the denied flag after approval. Offline public imports still work.
+
+Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and workers for one stack per database. Reload them. Check the wiserep.public_spectra job result and last_success in state.json after six hours. Set the variable to 0 and reload to stop. This checks one recent page per run with an overlap page. Older updates need periodic manual replay.
+
 ## 6 · Changelog
 
+* 2026-12-14 v134, **OSC camera identities** (#1122–#1124, #1126). No deployment action. Repeat the instrument census and check duplicate targets before the next OSC load as described in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md.
+* 2026-12-14 v133, **OSC pilot** (#1102–#1114). Nothing to run at deployment. Before further OSC imports, review the new instrument plan, positions and pilot checks in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md. No automatic re-import.
+
+* 2026-12-14 v132, **WISeREP** (#1087, #1088). See the optional public spectra checks above. Disabled pending provider verification.
+* 2026-12-14 v131, **TNS selections** (#1086). Optional. Use the guarded examples in the TNS backfill section.
+* 2026-12-14 v130, **Production recovery** (#1081–#1085). Run `<PROD_PYTHON> /data/yse_pz/YSE_PZ/manage.py brokers --all` under the service environment. Expect Fink and Lasair disabled. If an explicit list includes them, remove just those slugs from the existing nonempty list and pause corresponding stream services. Reload web and job workers and repeat the check. Restore individual slugs explicitly only after a controlled successful lookup. For SALT, refit one failed ATLAS target and verify c/o bands and fit status before any further retries. Check both Summary layouts and a new inbox notification.
+
+* 2026-12-14 v129, **Pan-STARRS result downloads** (#1077). Check all four resources over HTTPS before configuring the results base on each cron host.
 * 2026-12-14 v128, **Deployment branch recovery** (#1067). Check the active branch before each test deployment. Operators should follow the recovery steps above for a mismatch or detached HEAD before retrying.
 * 2026-11-30 v127, **nothing to run** (no migration, no package). OSC step 2.4/2.5: the dry run removes old reports before writing (`--report` appends), and `osc_report_summary` counts each entry once and says when a report holds more than one run; see `docs/osc-import.md`.
 * 2026-11-26 v126, **nothing to run** (no migration, no package). OSC step 3: `osc_report_summary --pilot` picks the pilot entries from the dry-run report, replacing the `<more entry names>` placeholder that the shell read as three names; see `docs/osc-import.md`.

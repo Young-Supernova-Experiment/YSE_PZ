@@ -28,7 +28,7 @@ from YSE_App import selection_views
 from YSE_App import combined_list_views
 from YSE_App import bulk_followup_views
 from YSE_App.common import ui_preview as ui_preview_views
-from YSE_App import signup_views, tns_refresh_views
+from YSE_App import signup_views, tns_refresh_views, run_permissions
 from YSE_App import access_views
 from YSE_App import (
     allocation_views, analysis_views, annotation_views, candidate_views, collaboration_views, favorite_views,
@@ -194,6 +194,7 @@ urlpatterns = [
     re_path(r'^submit_to_tns/(?P<transient_name>.*)/$', submit_to_tns.submit_to_tns, name='submit_to_tns'),
     re_path(r'^transient_summary/(?P<status_or_query_name>.*)/$', views.transient_summary, name='transient_summary'),
 
+    re_path(r"^run_permissions/$", run_permissions.permissions, name="run_permissions"),
     re_path(r'^observing_calendar/$', views.observing_calendar, name='observing_calendar'),
     re_path(r'^too_calendar/$', views.too_calendar, name='too_calendar'),
     re_path(r'^yse_observing_calendar/$', views.yse_observing_calendar, name='yse_observing_calendar'),

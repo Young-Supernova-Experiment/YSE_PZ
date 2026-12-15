@@ -1125,13 +1125,22 @@ def _yse_home_section_tuple(request, section):
     return (table, anchor, transientfilter)
 
 
+def _gpc_observations_for_night(night):
+    """Only query a survey window when both endpoints are known."""
+    if night['sunset_mjd'] is None or night['sunrise_mjd'] is None:
+        return SurveyObservation.objects.none()
+    start, end = night['sunset_mjd'] - 0.1, night['sunrise_mjd'] + 0.1
+    return SurveyObservation.objects.filter(
+        Q(mjd_requested__gte=start) | Q(obs_mjd__gte=start),
+        Q(mjd_requested__lte=end) | Q(obs_mjd__lte=end),
+        survey_field__instrument__name__startswith='GPC',
+    ).select_related()
+
+
 def _ps1_survey_fields(telescope, ut_obs_date):
     """SurveyFields observed (or requested) by GPC between sunset and sunrise of ``ut_obs_date``."""
     night = twilight_times(telescope, ut_obs_date)
-    survey_obs = SurveyObservation.objects.filter(
-        Q(mjd_requested__gte = night['sunset_mjd']-0.1) | Q(obs_mjd__gte = night['sunset_mjd']-0.1)).\
-        filter(Q(mjd_requested__lte = night['sunrise_mjd']+0.1) | Q(obs_mjd__lte = night['sunrise_mjd']+0.1)).\
-        filter(survey_field__instrument__name__startswith = 'GPC').select_related()
+    survey_obs = _gpc_observations_for_night(night)
     field_pk = survey_obs.values('survey_field').distinct()
     return SurveyField.objects.filter(pk__in = field_pk).filter(~Q(obs_group__name='ZTF')).select_related()
 
@@ -1455,10 +1464,7 @@ def yse_observing_night(request, obs_date):
     moon_illum = night['moon_illum']
 
     # get follow requests for telescope/date
-    survey_obs = SurveyObservation.objects.filter(
-        Q(mjd_requested__gte = night['sunset_mjd']-0.1) | Q(obs_mjd__gte = night['sunset_mjd']-0.1)).\
-        filter(Q(mjd_requested__lte = night['sunrise_mjd']+0.1) | Q(obs_mjd__lte = night['sunrise_mjd']+0.1)).\
-        filter(survey_field__instrument__name__startswith = 'GPC').select_related()
+    survey_obs = _gpc_observations_for_night(night)
     obs_table = YSEObsNightTable(survey_obs,obs_date=obs_date,telescope=telescope)
 
     if request.META['QUERY_STRING']:
@@ -1850,7 +1856,7 @@ def transient_detail_photometry_fragment(request, transient_id):
     allphotdata = (
         visible_photdata
         .select_related(
-            'band',
+            'band__instrument', 'catalog_info', 'mag_sys',
             'photometry',
             'photometry__instrument',
             'photometry__instrument__telescope',
@@ -1995,7 +2001,7 @@ def transient_detail(request, slug):
             allphotdata = (
                 visible_photdata
                 .select_related(
-                    'band',
+                    'band__instrument', 'catalog_info',
                     'mag_sys',
                     'photometry',
                     'photometry__instrument',
@@ -2389,6 +2395,7 @@ def bulk_photometry_zip_response(user, transients, options=None):
     for transient in transients:
         
         content = ""
+        native = []
         epoch = None
         if options is not None and options.phase_range:
             from YSE_App.services.download_options import transient_reference
@@ -2421,7 +2428,8 @@ def bulk_photometry_zip_response(user, transients, options=None):
                 instrument = data[transient.name]['photometry'][pd]['fields']['instrument'].split(' - ')[1]
 
                 photdata = PhotometryService.GetAuthorizedTransientPhotData_ByPhotometry(user, p.id, includeBadData=True).order_by('obs_date')
-                data[transient.name]['photometry'][pd]['data'] = json.loads(serializers.serialize("json", photdata, use_natural_foreign_keys=True))
+                from YSE_App.services.download_stream import serialized_rows
+                data[transient.name]['photometry'][pd]['data'] = serialized_rows(photdata.select_related('catalog_info', 'photometry'))
 
                 for d in data[transient.name]['photometry'][pd]['data']:
                     mjd = date_to_mjd(d['fields']['obs_date'])
@@ -2433,6 +2441,19 @@ def bulk_photometry_zip_response(user, transients, options=None):
                         if not options.keeps(mjd, d['fields']['band'].split(' - ')[-1], data_quality, phase):
                             n_left_out += 1
                             continue
+                    osc = d['fields'].get('osc')
+                    if osc:
+                        from YSE_App.services.catalog_photometry import fluxcal
+
+                        native.append(json.dumps(dict(osc, mjd=mjd, magnitude=d['fields']['mag'],
+                                                      telescope=telescope, instrument=instrument, band=d['fields']['band'],
+                                                      mag_err=d['fields']['mag_err'])))
+                        pair = fluxcal(d['fields']['mag'], d['fields']['mag_err'])
+                        if pair and not osc.get('limit'):
+                            content += linefmt % (
+                                mjd, d['fields']['band'].split(' - ')[-1], *pair, d['fields']['mag'],
+                                d['fields']['mag_err'] or 0, d['fields']['mag_sys'], telescope, instrument, data_quality)
+                        continue
                     if d['fields']['flux'] and d['fields']['flux_zero_point'] and not d['fields']['mag']:
                         if d['fields']['flux_err']: flux_err = d['fields']['flux_err']
                         else: flux_err = 0
@@ -2479,6 +2500,8 @@ def bulk_photometry_zip_response(user, transients, options=None):
                         skipped.append((transient.name, mjd, d['fields']['band'].split(' - ')[-1], reason))
 
         archive.writestr('%s.csv'%transient.name,content)
+        if native:
+            archive.writestr('%s.osc.jsonl' % transient.name, '\n'.join(native) + '\n')
 
     readme = [
         'YSE-PZ bulk photometry export',

@@ -6,6 +6,7 @@ bands bluest to reddest within a column, columns packed side by side by
 their own width and wrapping to a new block only when the next one would
 not fit the plot, and clicking a legend entry hides the whole series.  These tests build a transient with many instrument+band series of
 varying label length and inspect the Bokeh document the views embed.
+All users, names, addresses and data here are synthetic.
 """
 
 import datetime
@@ -43,6 +44,7 @@ from YSE_App.common.quality_mask import PhotFlag, legacy_good
 from YSE_App.models import (
     DataQuality,
     Instrument,
+    MagSystem,
     ObservationGroup,
     Observatory,
     PhotometricBand,
@@ -198,7 +200,7 @@ ABOM_COLUMNS = [
     ["LSST u", "LSST g", "LSST y"],
     ["ZTF g", "ZTF r", "ZTF i"],
     ["ATLAS c", "ATLAS o"],
-    ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift u", "Swift B", "Swift V"],
+    ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift U", "Swift B", "Swift V"],
     ["Thacher J", "Thacher H"],
     ["today (61312)"],
 ]
@@ -356,7 +358,8 @@ class LightcurveLegendRenderTests(TestCase):
 
     def _doc(self, view_name, transient=None, width=None):
         transient = transient or self.transient
-        url = reverse(view_name, args=[transient.id])
+        args = [transient.id, 1] if view_name in ("salt3plot", "salt3fluxplot") else [transient.id]
+        url = reverse(view_name, args=args)
         if width is not None:
             url += f"?w={width}"
         with mock.patch.dict(os.environ, {"YSE_PLOT_HTML_CACHE": "0"}):
@@ -367,6 +370,83 @@ class LightcurveLegendRenderTests(TestCase):
     def _plot_attrs(self, doc):
         refs = {ref["id"]: ref for ref in doc["roots"]["references"]}
         return refs[doc["roots"]["root_ids"][0]]["attributes"]
+
+    def test_aliases_share_a_legend_control_and_keep_both_series(self):
+        transient = seed_many_band_transient(
+            self.user, name="lc-aliases",
+            series=(
+                ("ATLAS", "ACAM1", ["cyan-ATLAS", "orange-ATLAS"]),
+                ("ATLAS", "ATLAS", ["c", "o"]),
+                ("Palomar 48", "ZTF-Cam", ["g-ZTF", "r-ZTF", "g", "r"]),
+            ),
+        )
+        # Legacy queue bands have grey defaults and a circle in the database.
+        PhotometricBand.objects.filter(instrument__name="ATLAS").update(disp_color="#888888", disp_symbol="circle")
+        for view in ("lightcurveplot_detail", "lightcurveplot_flux", "lightcurveplot_summary"):
+            with self.subTest(view=view):
+                doc = self._doc(view, transient)
+                columns = legend_columns(legend_blocks(doc))
+                self.assertEqual(columns[:2], [["ZTF g", "ZTF r"], ["ATLAS c", "ATLAS o"]])
+                refs = {ref["id"]: ref for ref in doc["roots"]["references"]}
+                for item in refs.values():
+                    if item["type"] != "LegendItem":
+                        continue
+                    label = item["attributes"]["label"]["value"]
+                    if label.startswith("today"):
+                        continue
+                    leaders = item["attributes"]["renderers"]
+                    self.assertEqual(len(leaders), 2, label)
+                    for leader in leaders:
+                        renderer = refs[leader["id"]]["attributes"]
+                        self.assertIn("change:visible", renderer["js_property_callbacks"])
+                        data = refs[renderer["data_source"]["id"]]["attributes"]["data"]
+                        self.assertEqual(len(data["x"]), 5 if view == "lightcurveplot_flux" else 4)
+                        glyph = refs[renderer["glyph"]["id"]]["attributes"]
+                        self.assertEqual(glyph["line_color"]["value"], FILTER_COLORS[label[-1]])
+                        if label.startswith("ATLAS"):
+                            self.assertEqual(glyph["marker"]["value"], "asterisk")
+                            self.assertEqual(glyph["size"]["value"], 20)
+
+    def test_lulin_and_other_gp_data_survive_incomplete_errors_and_salt_overlay(self):
+        transient = seed_many_band_transient(
+            self.user, name="lc-lulin",
+            series=(("Lulin", "PIXIS", ["gp"]), ("Other", "OtherCam", ["gp"])),
+        )
+        rows = TransientPhotData.objects.filter(photometry__transient=transient)
+        mag_sys = MagSystem.objects.create(name="Synthetic AB", **audit_fields(self.user))
+        for camera in ("PIXIS", "OtherCam"):
+            detections = rows.filter(band__instrument__name=camera, mag__isnull=False)
+            rows.filter(pk=detections.first().pk).update(
+                mag_err=None, mag_sys=mag_sys, flux=3.0, flux_zero_point=27.5, flux_err=None,
+            )
+        # The fixture also has one flux-only upper limit in each series.
+        for view in ("lightcurveplot_detail", "lightcurveplot_summary", "lightcurveplot_flux",
+                     "salt3plot", "salt3fluxplot"):
+            with self.subTest(view=view):
+                doc = self._doc(view, transient)
+                self.assertEqual(legend_columns(legend_blocks(doc))[:2], [["Lulin g"], ["Other g"]])
+                refs = {ref["id"]: ref for ref in doc["roots"]["references"]}
+                for item in refs.values():
+                    if item["type"] != "LegendItem" or item["attributes"]["label"]["value"].startswith("today"):
+                        continue
+                    renderer = refs[item["attributes"]["renderers"][0]["id"]]["attributes"]
+                    data = refs[renderer["data_source"]["id"]]["attributes"]["data"]
+                    if view in ("lightcurveplot_detail", "salt3plot"):
+                        # Detection classification still requires a magnitude error.
+                        self.assertEqual(len(data["x"]), 3)
+                    else:
+                        self.assertIn("Synthetic AB", data["magsys"])
+                        self.assertEqual(len(data["x"]), 4 if view == "lightcurveplot_summary" else 5)
+
+    def test_lulin_limits_without_any_magnitudes(self):
+        transient = seed_many_band_transient(
+            self.user, name="lc-lulin-limits", series=(("Lulin", "PIXIS", ["gp"]),), points=0,
+        )
+        for view in ("lightcurveplot_detail", "salt3plot"):
+            with self.subTest(view=view):
+                doc = self._doc(view, transient)
+                self.assertEqual(legend_columns(legend_blocks(doc))[0], ["Lulin g"])
+                self.assertTrue(any(ref["type"] == "Segment" for ref in doc["roots"]["references"]))
 
     def test_detail_legend_reads_down_one_column_per_instrument(self):
         doc = self._doc("lightcurveplot_detail")
@@ -458,7 +538,7 @@ class LightcurveLegendRenderTests(TestCase):
         columns = legend_columns(blocks)
         self.assertEqual(columns[1], ["DECam g", "DECam r", "DECam i", "DECam z"])
         self.assertEqual(columns[3], ["LSST u", "LSST g", "LSST y"])
-        self.assertEqual(columns[6], ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift u", "Swift B", "Swift V"])
+        self.assertEqual(columns[6], ["Swift UVW2", "Swift UVM2", "Swift UVW1", "Swift U", "Swift B", "Swift V"])
         # the same order in the flux and summary plots
         for view in ("lightcurveplot_flux", "lightcurveplot_summary"):
             with self.subTest(view=view):

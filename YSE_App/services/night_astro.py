@@ -35,7 +35,9 @@ def _site_key(telescope):
 
 
 def _hms(t):
-    # The views' historical expression: 'HH:MM' from 'YYYY-MM-DDTHH:MM:SS.sss'.
+    # Astroplan masks an event when it finds no crossing (#1121).
+    if t.mask:
+        return 'Unavailable'
     return t.isot.split('T')[-1][:-7]
 
 
@@ -47,7 +49,7 @@ def twilight_times(telescope, ut_obs_date, which="next", timeout=NIGHT_CACHE_TIM
     ``which="next"`` for the YSE pages, the night's full timestamp with
     ``which="previous"`` for a classical observing night). Returns a dict of the
     formatted strings the templates show plus ``sunset_mjd`` / ``sunrise_mjd`` (the
-    ``date_to_mjd`` values the survey-observation windows use). ``timeout`` bounds the
+    ``date_to_mjd`` values the survey-observation windows use, or None for a missing event). ``timeout`` bounds the
     cache entry (a short one for per-minute "now" keys). Six astroplan
     root-finds on a miss, a cache read afterwards.
     """
@@ -66,8 +68,8 @@ def twilight_times(telescope, ut_obs_date, which="next", timeout=NIGHT_CACHE_TIM
             'night_end_12': _hms(tel.twilight_morning_nautical(time, which=which)),
             'sunrise': _hms(sunrise),
             'moon_illum': '%.3f' % moon_illumination(time),
-            'sunset_mjd': float(date_to_mjd(sunset)),
-            'sunrise_mjd': float(date_to_mjd(sunrise)),
+            'sunset_mjd': None if sunset.mask else float(date_to_mjd(sunset)),
+            'sunrise_mjd': None if sunrise.mask else float(date_to_mjd(sunrise)),
         }
         cache.set(key, result, timeout=timeout)
     return result

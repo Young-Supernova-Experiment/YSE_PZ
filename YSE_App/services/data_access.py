@@ -28,6 +28,7 @@ import logging
 from typing import Dict, Iterable, List, Optional
 
 from django.contrib.auth.models import Group, User
+from django.urls import reverse
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
@@ -50,7 +51,7 @@ KIND_LABELS = {
     DataAccessRequest.KIND_PHOTOMETRY: ("photometry set", "photometry sets"),
     DataAccessRequest.KIND_SPECTRUM: ("spectrum", "spectra"),
 }
-INBOX_URL = "/data_access_requests/"
+
 
 
 def _model(kind: str):
@@ -366,7 +367,7 @@ def invalidate_pending_counts(extra_user_ids: Iterable[int] = ()) -> None:
 
 
 def _request_url(request: DataAccessRequest) -> str:
-    return "%s?request=%s" % (INBOX_URL, request.pk)
+    return "%s?request=%s" % (reverse("data_access_requests"), request.pk)
 
 
 @transaction.atomic

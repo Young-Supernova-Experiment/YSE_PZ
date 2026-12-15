@@ -2,7 +2,7 @@
 
 import requests
 from requests.auth import HTTPBasicAuth, HTTPDigestAuth
-from YSE_App.common.pstamp import RESULTS_BASE, post as _pstamp_post, service_url
+from YSE_App.common.pstamp import download, post as _pstamp_post, results_url, service_url
 from YSE_App.common.ingest_http import default_timeout, ingest_session, upload_timeout
 from YSE_App.common.ingest_http import http as ingest_http  # timeouts + retries (#473)
 from astropy.io import fits
@@ -460,8 +460,7 @@ class ForcedPhot(CronJobBase):
                     filename = img_dict[k][img_key_in][i].split('/')[-1]
                     outfile = "{}/{}".format(outdir,filename)
                     
-                    fits_response = ingest_http.get(img_dict[k][img_key_in][i],stream=True)
-                    fits_response.raise_for_status()
+                    fits_response = download(img_dict[k][img_key_in][i],stream=True)
                     with open(outfile,'wb') as fout:
                         shutil.copyfileobj(fits_response.raw, fout)
 
@@ -594,10 +593,10 @@ class ForcedPhot(CronJobBase):
 
         phot_dict = {}
         for request_name in request_names:
-            phot_link = RESULTS_BASE + '/pstampresults'
+            phot_link = results_url('pstampresults')
             phot_results_link = '{}/{}/'.format(phot_link,request_name)
 
-            phot_page = ingest_http.get(url=phot_results_link)
+            phot_page = download(url=phot_results_link)
             if phot_page.status_code != 200:
                 raise RuntimeError('results page {} does not exist'.format(phot_results_link))
 
@@ -607,7 +606,7 @@ class ForcedPhot(CronJobBase):
             for f in fitsfiles:
                 if 'detectability' in f:
                     phot_fits_link = '{}/{}/{}'.format(phot_link,request_name,f)
-                    fits_response = ingest_http.get(url=phot_fits_link,stream=True)
+                    fits_response = download(url=phot_fits_link,stream=True)
 
                     # this is a pain but it seems necessary
                     tmpfits = tempfile.NamedTemporaryFile(delete=False)
@@ -678,11 +677,11 @@ class ForcedPhot(CronJobBase):
 
     def get_stamps(self,request_name,transient_list):
 
-        stamp_link = RESULTS_BASE + '/yse-pstamp-results'
+        stamp_link = results_url('yse-pstamp-results')
         stamp_results_link = '{}/{}/results.mdc'.format(stamp_link,request_name)
         stamp_fitsfile_link = '{}/{}'.format(stamp_link,request_name)
         
-        stamps_page = ingest_http.get(url=stamp_results_link)
+        stamps_page = download(url=stamp_results_link)
         if stamps_page.status_code != 200:
             raise RuntimeError('results page {} does not exist'.format(stamp_results_link))
         

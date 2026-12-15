@@ -158,6 +158,8 @@ TELESCOPE_NAME_RULES = (
     (('swope',), 'Swope'),
     (('atlas',), 'ATLAS'),
     (('p200', 'hale', 'palomar 200'), 'P200'),
+    (('thacher',), 'Thacher'),
+    (('kait',), 'KAIT'),
     (('lco', 'lcogt', 'las cumbres'), 'LCO'),
     (('blanco', 'decam'), 'DECam'),
     (('soar',), 'SOAR'),
@@ -171,7 +173,7 @@ INSTRUMENT_NAME_RULES = (
     (('uvot',), 'Swift'),
     (('gpc2',), 'PS2'),
     (('gpc1',), 'PS1'),
-    (('acam',), 'ATLAS'),
+    (('acam', 'atlas'), 'ATLAS'),
     (('sinistro',), 'LCO'),
     (('decam',), 'DECam'),
     (('sta1600',), 'SOAR'),
@@ -183,6 +185,8 @@ TELESCOPE_SHORT_LABELS = TELESCOPE_NAME_RULES + INSTRUMENT_NAME_RULES
 
 # Family label -> Bokeh glyph.
 FAMILY_SYMBOLS = {
+    'Thacher': 'circle_cross',
+    'KAIT': 'square_cross',
     'ZTF': 'diamond',
     'Swift': 'diamond',
     'PS1': 'square',
@@ -229,6 +233,10 @@ def _word_match(words: list[str], pattern: str) -> bool:
 def telescope_family(instrument_name: str | None = None, telescope_name: str | None = None) -> str | None:
     """Known telescope family label of a series, or None (telescope name first, then a unique camera)."""
     tel_words = _words(telescope_name)
+    if tel_words[:1] == ['lco'] and set(tel_words) & {'dupont', 'clay', 'baade'}:
+        return None
+    if tel_words == ['p48'] and _words(instrument_name) in (['ptf'], ['cfh12k']):
+        return 'PTF'
     for patterns, label in TELESCOPE_NAME_RULES:
         if any(_word_match(tel_words, pat) for pat in patterns):
             return label
@@ -350,6 +358,8 @@ def telescope_display_symbol(
 
 def display_filter_label(band_name: str | None) -> str:
     """Short plot label (e.g. r-ZTF -> r). DB band name unchanged."""
+    if band_name and band_name.strip() in ('U', 'R', 'I', 'Rc', 'Ic', 'R-Cousins', 'I-Cousins'):
+        return band_name.strip()
     canonical = normalize_filter_name(band_name)
     if canonical:
         return canonical

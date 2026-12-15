@@ -1,5 +1,7 @@
 # Alert brokers: provider plugins and the candidate ingest
 
+With an empty provider list, Fink and Lasair are paused (#1084, #1085). Explicit lists still select exactly the configured providers.
+
 YSE-PZ talks to alert brokers through one interface (`YSE_App/brokers/`,
 issue #272) and can poll them on a schedule, run each group's saved filters on
 the incoming alerts and put the ones that pass on a scanning page as

@@ -339,6 +339,8 @@ class InstrumentRulesTests(SimpleTestCase):
     def test_rules(self):
         rules = instruments.Rules.load()
         expected = {
+            ('Sánchez', ''): ('Carlos Sánchez Telescope', 'Unknown'),
+            ('Sanchez', ''): ('Carlos Sánchez Telescope', 'Unknown'),
             ('SDSS', ''): ('SDSS', 'SDSS'), ('PS1', ''): ('PS1', 'GPC1'), ('Pan-STARRS1', 'GPC'): ('PS1', 'GPC1'),
             ('Pan-STARRS2', ''): ('PS2', 'GPC2'), ('Catalina Schmidt', ''): ('CSS', 'CSS'),
             ('GAIA', 'Astrometric'): ('Gaia', 'Gaia'), ('kait2', ''): ('KAIT', 'KAIT2'),
@@ -358,6 +360,7 @@ class InstrumentRulesTests(SimpleTestCase):
 
     def test_automatic(self):
         rules = instruments.Rules.load()
+        self.assertIsNone(rules.rule_target('Sánchez', 'ExampleCam'))
         self.assertIsNone(rules.rule_target('NTT', 'EFOSC'))
         self.assertEqual(rules.auto_target('NTT', 'EFOSC')[:2], ('NTT', 'EFOSC'))
         self.assertEqual(rules.auto_target('CTIO 4m', '')[:2], ('CTIO 4m', 'CTIO 4m'))
@@ -401,6 +404,43 @@ class OSCWriterTests(TestCase):
     def apply(self, data=None, name=NAME):
         plan = osc.parse_entry(name, data or entry(), origin='test/%s.json' % name)
         return Writer(self.user).apply_entry(plan)
+
+    def test_catalog_quantities_survive_download_and_plot(self):
+        from YSE_App.services.download_stream import serialized_rows
+        from YSE_App.services.catalog_photometry import native_values
+        from YSE_App import view_utils
+
+        self.apply()
+        rows = TransientPhotData.objects.select_related('catalog_info', 'band__instrument')
+        records = [r['fields']['osc'] for r in serialized_rows(rows)]
+        limit = next(r for r in records if r.get('limit'))
+        self.assertAlmostEqual(limit['flux_limit'], 10**(0.4*(23.9-22.5)))
+        self.assertEqual(limit['upperlimitsigma'], 3)
+        radio = rows.get(catalog_info__frequency=8.5)
+        self.assertEqual(list(native_values(radio.catalog_info)), [('fluxdensity', 120, 'µJy', 20)])
+        view_utils._load_heavy_plot_stack()
+        self.assertEqual(len(view_utils._native_panels(rows, 400)), 2)
+        writer = Writer(self.user)
+        self.assertNotEqual(writer.band(self.nocam, 'R'), writer.band(self.nocam, 'r'))
+
+    def test_unabsorbed_xray_flux_units(self):
+        from YSE_App.services.catalog_photometry import native_values
+        from YSE_App import view_utils
+
+        data = entry()
+        xray = next(p for p in data['photometry'] if 'energy' in p)
+        xray.update(unabsorbedflux='2e-14', e_unabsorbedflux='3e-15')
+        self.apply(data=data)
+        row = TransientPhotData.objects.select_related('catalog_info', 'band__instrument').get(
+            catalog_info__unabsorbedflux__isnull=False)
+        info = row.catalog_info
+        self.assertIn(('unabsorbedflux', 2e-14, 'ergs/s/cm^2', 3e-15), list(native_values(info)))
+        view_utils._load_heavy_plot_stack()
+        self.assertEqual(len(view_utils._native_panels([row], 400)), 2)
+        info.u_flux = None
+        self.assertIsNone(info.u_unabsorbedflux)
+        info.extra = {'u_unabsorbedflux': 'W/m²'}
+        self.assertEqual(info.u_unabsorbedflux, 'W/m²')
 
     def test_new_transient_takes_everything_from_the_osc(self):
         result = self.apply()
@@ -517,6 +557,17 @@ class OSCWriterTests(TestCase):
         self.assertEqual(match.catalog_record['mag'], 15.2)
         self.assertEqual(TransientPhotData.objects.filter(photometry__transient=existing).count(), 5)  # 4 OSC + ours
 
+    def test_reimport_preview_and_large_photometric_difference(self):
+        t = create_minimal_transient(self.user, name='2099zz', ra=150.0, dec=-30.5)
+        old = _existing_point(self.user, t, self.nocam, 88000.505, mag=18.)
+        result = self.apply()
+        self.assertEqual(result['photometry']['review'], 1)
+        old.refresh_from_db()
+        self.assertFalse(old.quality_mask & int(PhotFlag.REJECTED))
+        preview = preview_entry(osc.parse_entry(NAME, entry()))
+        self.assertEqual(preview['photometry'], result['photometry'])
+        self.assertEqual(preview['spectra'], result['spectra'])
+
     def test_reimport_replaces_its_own_rows(self):
         self.apply()
         t = Transient.objects.get(name='2099zz')
@@ -562,10 +613,64 @@ class OSCWriterTests(TestCase):
         CatalogInstrumentAlias.objects.create(telescope='P48', instrument='', mjd_max=58194, yse_instrument=ptf, **audit)
         CatalogInstrumentAlias.objects.create(telescope='p48', instrument='', mjd_min=58194, yse_instrument=ztf, **audit)
         resolver = instruments.InstrumentResolver()
+        self.assertEqual(resolver.resolve('P48', None, 58193.99), ptf)
+        self.assertEqual(resolver.resolve('P48', None, 58194.01), ztf)
         self.assertEqual(resolver.resolve('P48', None, 56000), ptf)
         self.assertEqual(resolver.resolve('P48', None, 59000), ztf)
         self.assertEqual(resolver.resolve(None, 'Nowhere 1m - NoCam'), self.nocam)
         self.assertEqual(resolver.resolve('Elsewhere', 'Nothing'), self.unknown)
+
+    def test_sanchez_with_one_stored_spelling(self):
+        # Simulate a database that retains only one of the two alias strings.
+        for stored in ('Sanchez', 'Sánchez'):
+            with self.subTest(stored=stored):
+                counts = Counter({('photometry', stored, ''): 1})
+                instruments.apply_plan(instruments.plan(counts, instruments.Rules.load()), self.user)
+                resolver = instruments.InstrumentResolver()
+                camera = resolver.resolve('Sánchez', None)
+                self.assertEqual(camera, resolver.resolve('Sanchez', ''))
+                self.assertEqual((camera.telescope.name, camera.name), ('Carlos Sánchez Telescope', 'Unknown'))
+                self.assertEqual(resolver.resolve('', ''), self.unknown)
+                CatalogInstrumentAlias.objects.filter(yse_instrument=camera).delete()
+
+    def test_duplicate_target_is_held_until_alias_identifies_one_camera(self):
+        audit = audit_fields(self.user)
+        rules = instruments.Rules({'rules': [dict(telescope='Combined', target_telescope=self.telescope.name,
+                                                  target_instrument='DuplicateCam')]})
+        counts = Counter({('photometry', 'Combined', ''): 3})
+        stale = instruments.plan(counts, rules)
+        for _ in range(2):
+            camera = Instrument.objects.create(name='DuplicateCam', telescope=self.telescope, **audit)
+        rows = instruments.plan(counts, rules)
+        self.assertEqual(rows[0].action, 'review')
+        self.assertIn('review duplicate', instruments.describe(rows[0]))
+        for planned in (stale, rows):
+            self.assertEqual(instruments.apply_plan(planned, self.user), {'held for review': 1})
+        self.assertEqual(Instrument.objects.filter(name='DuplicateCam').count(), 2)
+        CatalogInstrumentAlias.objects.create(telescope='Combined', instrument='', yse_instrument=camera, **audit)
+        self.assertEqual(instruments.plan(counts, rules)[0].yse_instrument, camera)
+
+    def test_p48_header_camera_is_unambiguous_only_when_one_copy_has_headers(self):
+        from YSE_App.models import ObservationGroup
+
+        audit = audit_fields(self.user)
+        tel = self.telescope
+        tel.name = 'P48'
+        tel.save(update_fields=['name'])
+        rows = [Instrument.objects.create(name='CFH12k', telescope=tel, **audit) for _ in range(2)]
+        counts = Counter({('photometry', 'P48+CFH12k', ''): 2})
+        rules = instruments.Rules.load()
+        self.assertEqual(instruments.plan(counts, rules)[0].action, 'review')
+        self.apply()
+        group = ObservationGroup.objects.create(name='Synthetic P48', **audit)
+        for camera in rows:
+            TransientPhotometry.objects.create(transient=CatalogEntry.objects.get(entry_name=NAME).transient,
+                                               instrument=camera, obs_group=group, **audit)
+            result = instruments.plan(counts, rules)[0]
+            if camera == rows[0]:
+                self.assertEqual(result.yse_instrument, camera)
+            else:
+                self.assertEqual(result.action, 'review')
 
     def test_plan_and_apply_from_a_census(self):
         # #1003: rules first, then an existing instrument of that name, then Telescope/Instrument.
@@ -835,7 +940,7 @@ class ReportSummaryTests(SimpleTestCase):
             line('SN2001aa', 'skip: no match and no position'),
             line('SN2002bb', 'add data to 2002bb (matched by name 2002bb)', photometry={'superseded_existing': 1}),
             line('PS1-13abc', 'add data to 2013xyz (matched by alternate name PS1-13abc)'),
-            line('SN2003cc', 'create SN2003cc', host={'status': 'discrepant', 'distance_mpc': 12.5}),
+            line('SN2003cc', 'create SN2003cc', host={'status': 'discrepant', 'distance_mpc': 20.0}),
             line('SN2004dd', 'create SN2004dd', host={'status': 'consistent', 'distance_mpc': 80.0}),
             {'entry': 'SN2005ee', 'counts': {}, 'error': 'boom', 'stage': 'preview',
              'preview': {'action': 'skip: no match and no position'}},
@@ -845,7 +950,7 @@ class ReportSummaryTests(SimpleTestCase):
         self.assertEqual(picked['no IAU name, matched by alternate name'], 'PS1-13abc')
         self.assertEqual(picked['superseded_existing'], 'SN2002bb')
         self.assertIsNone(picked['review'])
-        self.assertEqual(picked['host nearer than 20 Mpc'], 'SN2003cc')
+        self.assertEqual(picked['host at or within 20 Mpc'], 'SN2003cc')
         self.assertEqual(picked['host farther than 20 Mpc'], 'SN2004dd')
 
     def test_command_pilot(self):

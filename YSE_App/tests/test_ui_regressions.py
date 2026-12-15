@@ -1,4 +1,4 @@
-"""Regression tests for post-merge UI fixes (filter colors, pagination, magnitudes)."""
+"""Regression tests for UI fixes. All users and data are synthetic."""
 
 import os
 import unittest
@@ -6,8 +6,10 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
+from django.urls import get_script_prefix, reverse, set_script_prefix
 from explorer.models import Query
 
+from YSE_App import views
 from YSE_App.common.filter_display import (
     band_display_color,
     display_filter_label,
@@ -97,6 +99,7 @@ class MagnitudeFormatTests(TestCase):
 @override_settings(DATA_SERVICE_READER_USERNAMES=['pdash_pagination_user'])
 class PersonalDashboardPaginationTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.user = create_test_user(username='pdash_pagination_user')
         self.client = Client()
         self.client.force_login(self.user)
@@ -167,6 +170,47 @@ class PersonalDashboardPaginationTests(TestCase):
         body = response.content.decode()
         self.assertIn('window.location.search', body)
         self.assertIn('sectionUrl', body)
+
+    def test_each_saved_query_has_its_own_section_endpoint_in_both_modes(self):
+        other = self._add_second_panel()
+        url = reverse('personaldashboard')
+        self.addCleanup(set_script_prefix, get_script_prefix())
+        # The test client bypasses WSGIHandler's script-prefix setup.
+        set_script_prefix('/yse_test/')
+        for defer in ('0', '1'):
+            with self.subTest(defer=defer), mock.patch.dict(os.environ, {'YSE_PERSONAL_DASHBOARD_DEFER': defer}):
+                response = self.client.get(url, SCRIPT_NAME='/yse_test')
+                for panel in (self.user_query, other):
+                    self.assertContains(response, f'id="pdash-section-{panel.pk}"')
+                    self.assertContains(response, f'data-url="/yse_test/personaldashboard/section/{panel.pk}/"')
+                if defer == '0':
+                    self.assertContains(response, 'data-table-param="AlltransientsinYSEPZ-sort"')
+                    self.assertContains(response, 'data-table-param="AlltransientsinYSEPZ-page"')
+
+    def test_sort_and_page_fetch_only_the_requested_saved_query(self):
+        self._add_second_panel()
+        url = reverse('personaldashboard_section', args=[self.user_query.pk])
+        prefix = 'AlltransientsinYSEPZ-'
+        with mock.patch.object(views, 'run_explorer_query_cached', return_value=self.transient_names) as query:
+            response = self.client.get(url, {
+                f'{prefix}sort': 'name_string',
+                f'{prefix}page': 2,
+                'Secondpanel-page': 3,
+            })
+        query.assert_called_once_with(self.user_query.query, user=self.user)
+        self.assertContains(response, f'data-table-param="{prefix}sort"')
+        self.assertContains(response, f'data-table-param="{prefix}page"')
+        self.assertContains(response, 'Secondpanel-page=3')
+        self.assertNotContains(response, 'pdash-page-09')
+        body = response.content.decode()
+        self.assertLess(body.index('pdash-page-10'), body.index('pdash-page-14'))
+
+    def _add_second_panel(self):
+        query = Query.objects.create(
+            title='Second panel', sql=self.user_query.query.sql, created_by_user=self.user,
+        )
+        cache.set(explorer_query_cache_key(query.pk), self.transient_names, timeout=3600)
+        return UserQuery.objects.create(user=self.user, query=query, **audit_fields(self.user))
 
 
 class MagnitudeColumnTests(TestCase):

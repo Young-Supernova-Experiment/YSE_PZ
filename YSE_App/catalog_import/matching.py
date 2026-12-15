@@ -61,6 +61,7 @@ class Obs:
     mag: Optional[float] = None
     wavelength_min: Optional[float] = None
     wavelength_max: Optional[float] = None
+    uncertain: bool = False
 
 
 @dataclass
@@ -181,6 +182,11 @@ def decide(match: Optional[Match], refereed: bool) -> str:
     """What to do with a catalogue observation: ``new`` (no match), keep YSE's copy, supersede it, or review."""
     if match is None:
         return NEW
+    if match.new.uncertain or match.existing.uncertain:
+        return REVIEW
+    if (match.new.mag is not None and match.existing.mag is not None
+            and abs(match.new.mag - match.existing.mag) > WEAK_MAG_TOLERANCE):
+        return REVIEW
     if not refereed:
         return KEPT_EXISTING
     return REVIEW if match.weak else SUPERSEDED_EXISTING
@@ -194,9 +200,11 @@ def existing_photometry(transient_id: int, exclude_photometry_ids: Iterable[int]
 
     rows = (TransientPhotData.objects.filter(photometry__transient_id=transient_id)
             .exclude(photometry_id__in=list(exclude_photometry_ids))
-            .values_list('id', 'obs_date', 'band__name', 'photometry__instrument_id', 'mag'))
-    return [Obs(key=pk, mjd=_mjd(obs_date), instrument_id=inst, band=band or '', mag=mag)
-            for pk, obs_date, band, inst, mag in rows]
+            .values_list('id', 'obs_date', 'band__name', 'photometry__instrument_id', 'mag',
+                         'catalog_info__upperlimit', 'catalog_info__lowerlimit'))
+    return [Obs(key=pk, mjd=_mjd(obs_date), instrument_id=inst, band=band or '', mag=mag,
+                uncertain=bool(upper or lower or mag is None))
+            for pk, obs_date, band, inst, mag, upper, lower in rows]
 
 
 def existing_spectra(transient_id: int, exclude_ids: Iterable[int] = ()) -> List[Obs]:
@@ -205,11 +213,11 @@ def existing_spectra(transient_id: int, exclude_ids: Iterable[int] = ()) -> List
     from YSE_App.models import TransientSpectrum
 
     spectra = list(TransientSpectrum.objects.filter(transient_id=transient_id).exclude(id__in=list(exclude_ids))
-                   .values_list('id', 'obs_date', 'instrument_id'))
+                   .values_list('id', 'obs_date', 'instrument_id', 'catalog_info__time_missing'))
     ranges = wavelength_ranges(s[0] for s in spectra)
-    return [Obs(key=sid, mjd=_mjd(obs_date), instrument_id=inst,
+    return [Obs(key=sid, mjd=_mjd(obs_date), instrument_id=inst, uncertain=bool(missing or not ranges.get(sid)),
                 wavelength_min=ranges.get(sid, (None, None))[0], wavelength_max=ranges.get(sid, (None, None))[1])
-            for sid, obs_date, inst in spectra]
+            for sid, obs_date, inst, missing in spectra]
 
 
 def _mjd(dt) -> float:

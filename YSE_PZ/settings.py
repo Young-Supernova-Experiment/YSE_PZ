@@ -71,6 +71,12 @@ PSTAMP_HTTPS_BASE = _str_setting(
 )
 
 
+# #1077: distinguish an unconfigured store from an invalid HTTPS override.
+PSTAMP_RESULTS_BASE = os.environ.get(
+    'YSE_PSTAMP_RESULTS_BASE', config.get('site_settings', 'PSTAMP_RESULTS_BASE', fallback=None),
+)
+
+
 def _list_setting(env_name, section, key):
     return [v.strip() for v in _str_setting(env_name, section, key).split(',') if v.strip()]
 
@@ -262,6 +268,7 @@ CRON_CLASSES = [
     # Regular TNS re-sync (#438): queues the tns.resync_sweep job; no-op unless
     # TNS_RESYNC_CRON_ENABLED is set under [sharing] in settings.ini.
     'YSE_App.data_ingest.TNS_Resync.TNSResync',
+    'YSE_App.data_ingest.WISeREP.CheckWISeREP',
     # NED/DESI host redshifts (#436, #437): queues the redshifts.sweep job; no-op unless
     # REDSHIFT_CATALOG_CRON_ENABLED is set under [redshifts] in settings.ini.
     'YSE_App.data_ingest.Redshift_Catalogs.RedshiftCatalogSweep',
@@ -1403,8 +1410,8 @@ GROUP_MEMBERS_PER_PAGE = config.getint('groups', 'MEMBERS_PER_PAGE', fallback=50
 # ---------------------------------------------------------------------------
 # Alert brokers (YSE_App.brokers; issues #272, #276). All keys optional, under
 # [brokers] in settings.ini; docs/brokers.md explains each one.
-# Comma-separated provider slugs to offer (empty = every shipped provider:
-# antares, fink, alerce). A provider whose client package is missing is listed
+# Comma-separated provider slugs to offer (empty excludes Fink and Lasair:
+# antares, alerce). A provider whose client package is missing is listed
 # as unavailable rather than erroring.
 BROKERS_ENABLED = [
     s.strip() for s in config.get('brokers', 'enabled', fallback='').split(',') if s.strip()
@@ -1669,3 +1676,8 @@ RESEARCHER_METRICS_MIN_AGE_DAYS = config.getint('research', 'MIN_AGE_DAYS', fall
 # The test runner turns the onboarding gate off for the existing suite (its
 # users have not accepted an agreement); the gate's own tests switch it on.
 TEST_RUNNER = 'YSE_App.test_runner.YSETestRunner'
+
+# Use the same private directory for CLI and scheduled checks on a given stack.
+WISEREP_STATE_DIR = os.environ.get("YSE_WISEREP_STATE_DIR", "")
+WISEREP_CRON_ENABLED = os.environ.get("YSE_WISEREP_CRON", "") == "1"
+WISEREP_CREDENTIAL_NAME = os.environ.get("YSE_WISEREP_CREDENTIAL_NAME", "").strip()

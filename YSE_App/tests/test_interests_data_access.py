@@ -383,6 +383,12 @@ class DataAccessServiceTests(DataAccessBase):
         self.assertIn("For a host paper", rows[0].text)
         self.assertIn("/data_access_requests/?request=%s" % req.pk, rows[0].text)
         self.assertEqual(rows[0].url, "/data_access_requests/?request=%s" % req.pk)
+        from django.urls import get_script_prefix, set_script_prefix
+        from YSE_App.services.data_access import _request_url
+        self.addCleanup(set_script_prefix, get_script_prefix())
+        for prefix in ("/yse/", "/yse_test/", "/yse_experimental/"):
+            set_script_prefix(prefix)
+            self.assertEqual(_request_url(req), prefix + "data_access_requests/?request=%s" % req.pk)
         # collaboration kind: email on by default -> a delivery job per owner with an email address
         self.assertEqual(Job.objects.filter(kind=notify_svc.DELIVER_KIND).count(), 0,
                          "email is off on this test server (NOTIFICATION_EMAIL_ENABLED False)")

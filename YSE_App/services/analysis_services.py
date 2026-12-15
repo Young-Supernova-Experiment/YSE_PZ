@@ -466,8 +466,16 @@ def fail_timed_out_runs(now=None) -> int:
         # pending in-process runs wait for the queue; give them the same grace once more
         grace = timeout if run.status == ExternalServiceRun.STATUS_RUNNING else 2 * timeout
         if started and (now - started).total_seconds() > grace:
-            run.mark_failed("timed out after %d s without a result" % grace)
-            count += 1
+            # A worker can claim or finish the run during the scan. Recheck
+            # under the row lock before reporting that it never started.
+            with transaction.atomic():
+                current = ExternalServiceRun.objects.select_for_update().filter(
+                    pk=run.pk, status=run.status, started_at=run.started_at).first()
+                if current is None:
+                    continue
+                phase = "waiting in the queue" if run.status == ExternalServiceRun.STATUS_PENDING else "running"
+                current.mark_failed("timed out after %d s %s" % (grace, phase))
+                count += 1
     return count
 
 
