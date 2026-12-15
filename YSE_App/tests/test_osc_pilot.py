@@ -224,7 +224,8 @@ class ReviewDecisionsTests(SimpleTestCase):
                           ('LCOGT 1m', 'Unknown')])
         self.assertEqual(plan['spectra'][0]['telescope'], 'Magellan-Clay')
         self.assertTrue(osc.excluded('ESSENCEc005'))
-        self.assertFalse(osc.excluded('2MASSJ02051081-0447150'))
+        self.assertTrue(osc.excluded('2MASSJ02051081-0447150'))
+        self.assertFalse(osc.excluded('ESSENCEm038'))
 
     def test_gaia_and_swift(self):
         data = {'sources': [dict(alias='1', name='Gaia Photometric Science Alerts'),

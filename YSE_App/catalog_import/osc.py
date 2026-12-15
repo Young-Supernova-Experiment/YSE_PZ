@@ -832,6 +832,13 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
             if spectrum is not None:
                 spectrum['telescope'], spectrum['instrument'] = origins.resolve(
                     raw, 'spectra', spectrum['info'], warnings)
+                if (name == 'ESSENCEm038' and spectrum['info']['filename'] == 'm038_20051006.283_fors1.flm'
+                        and spectrum['mjd'] == 53649.283 and len(spectrum['pixels']) == 1742):
+                    # The second OSC entry reproduces this array with only day precision.
+                    spectrum['info']['extra'] = dict(spectrum['info']['extra'] or {}, yse_duplicate={
+                        'entry': '2MASSJ02051081-0447150', 'source': 'WISeREP', 'bibcode': '2012PASP..124..668Y',
+                        'url': 'https://www.wiserep.org/object/4419', 'mjd': 53649,
+                        'filename': '2MASSJ02051081-0447150_2005-10-06_fors1_1.ascii'})
                 spectra.append(spectrum)
 
     cited = set()
