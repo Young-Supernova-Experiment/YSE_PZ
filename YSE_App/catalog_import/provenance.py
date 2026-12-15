@@ -9,6 +9,7 @@ GEMINI = ('Gemini', 'GMOS')
 SEDM = ('P60', 'SED-Machine')
 HALE = ('P200', 'Multichannel Spectrometer')
 PTF = ('P48', 'CFH12k')
+EFOSC = ('ESO-NTT', 'EFOSC2-NTT')
 CSP = {
     'dup_wf': ('LCO-duPont', 'WFCCD'),
     'ntt_em': ('ESO-NTT', 'EMMI'),
@@ -32,7 +33,7 @@ WINDOWS = {
     NORTH: (200107, None), SOUTH: (200212, None), GEMINI: (200107, None),
 }
 # Never let a legacy alias or a globally unique camera override a contextual pair.
-EXACT = {SEDM, HALE, OPTICAL, INFRARED, OGLE, *CSP.values(), *WINDOWS}
+EXACT = {SEDM, HALE, EFOSC, OPTICAL, INFRARED, OGLE, *CSP.values(), *WINDOWS}
 EXACT.update((t, 'Unknown') for t in [*FACILITIES.values(), *(t for t, i in WINDOWS)])
 EXACT = {(t.lower(), i.lower()): (t, i) for t, i in EXACT}
 
@@ -132,6 +133,11 @@ class Origins:
         if i in ('gmos-n', 'gmos-s') and t.startswith('gemini') and not pair:
             return record((None, None), 'conflicting Gemini sites', True)
         if kind == 'photometry':
+            # Narayan et al. Table 1 identifies Gemini-S at both epochs.
+            if ((t, i) == ('gemini-s', 'gpc1') and papers == {'2011ApJ...731L..11N'}
+                    and lo is None and (mjd, osc.to_text(raw.get('band'))) in {
+                        (55116.18, 'r'), (55142.31, 'g'), (55142.31, 'r'), (55142.31, 'i')}):
+                pair, reason = SOUTH, 'Gemini South photometry log'
             candidate = _photometry(t, i, raw, papers, {self.names.get(a) for a in aliases}, start, end)
             if candidate and not raw.get('instrument') and (t or not raw.get('telescope')):
                 pair, reason = candidate, 'publication photometry'
@@ -145,6 +151,9 @@ class Origins:
                 if len(codes) > 1:
                     return record(original, 'multiple CSP filename codes', True)
                 code = codes.pop()
+                if code == 'cla_ld' and (t, i) == ('clay_mag_2', 'ldss3-two'):
+                    # The short code gives the instrument family only.
+                    return original
                 tel, inst = CSP[code]
                 short_t, short_i = code.split('_')
                 telescopes = {'', short_t, tel.lower()}
@@ -154,6 +163,15 @@ class Origins:
                 if not compatible:
                     return record(original, 'conflicting CSP filename code', True)
                 pair, reason = CSP[code], 'CSP filename ' + code
+            # Inserra et al. spectroscopy log. Retain submitted epochs, including
+            # the first row whose tabulated date needs independent verification.
+            if (pair == CSP['ntt_em'] and '2013A&A...555A.142I' in papers
+                    and papers <= {'2013A&A...555A.142I', '2012PASP..124..668Y'}
+                    and lo is None and ((mjd == 55302 and filename.endswith('_20100414.ascii'))
+                                        or (mjd == 55604 and filename.endswith('_20110211.ascii')))):
+                if mjd == 55302:
+                    return record(EFOSC, 'EFOSC2 log date differs from submitted MJD', True)
+                return record(EFOSC, 'published EFOSC2 spectroscopy log')
             if (pair == ('P200', 'DBSP') and '1975ApJ...200..574K' in papers
                     and papers <= {'1975ApJ...200..574K', '2012PASP..124..668Y'}
                     and filename.endswith('-hale.flm') and start and end and 197201 <= start <= end <= 197312):

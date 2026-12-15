@@ -3875,6 +3875,8 @@ Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and work
 
 ## 6 · Changelog
 
+* 2026-12-15 v138, **OSC observing logs** (#1140). No deployment action. Review the reported EFOSC2 epoch discrepancy before ingestion. Original timestamps are preserved.
+
 * 2026-12-15 v137, **OSC GMOS site names** (#1138). No deployment action. Before loading, review the existing northern GMOS record for an in-place rename to GMOS-N to avoid splitting its history. Recompute the alias plan.
 
 * 2026-12-14 v136, **OSC target names** (#1136). No deployment action. Recheck the census for existing Warsaw and du Pont cameras before loading aliases.

@@ -93,6 +93,11 @@ not block insertion of an unmatched observation or change previously imported da
   at both boundaries and between them, going North above +40 degrees and South below
   −40 degrees. See https://nsf-noirlab.gitlab.io/csdc/usngo/gmos-cookbook/
 
+The publication exceptions in #1140 require the cited paper and observing epochs.
+See the Gemini photometry table at https://iopscience.iop.org/article/10.1088/2041-8205/731/1/L11/pdf
+and the NTT spectroscopy log at https://wwwmpa.mpa-garching.mpg.de/mpa/publications/preprints/pp2012/MPA3235.pdf#page=29
+The NTT correction preserves the original MJD and flags the discrepant epoch.
+
 **Instruments** (#894, #1003). Every telescope/instrument string pair in the catalogue gets an
 alias row naming a YSE instrument, decided in this order:
 1. the first matching rule in `catalog_import/osc_instruments.json`. These are Ryan's mappings
