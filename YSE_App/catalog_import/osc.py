@@ -685,13 +685,47 @@ def _transient_fields(name: str, quantities: Dict[str, List[dict]], warnings: Li
     return out
 
 
+# Original OSC inputs, astrocatalogs/sne-internal at e5ea1d31ccd2337474e95441ebca2fd1efc77242.
+# Alias 2 there supplies the discovery dates (185, 393) or the visual light curves (1006, 1604).
+_HISTORICAL_CITATIONS = {
+    ('SN185A', '3'): ('2006Ap&SS.305..207W', '2011ApJ...741...96W'),
+    ('SN393A', '4'): ('2006Ap&SS.305..207W', '1966Sci...154..597Z'),
+    ('SN1006A', '4'): ('1996ApJ...459..438S', '2015AN....336..249R'),
+    ('SN1604A', '4'): ('1977hisu.book.....C', 'Discorso, nel quale si dimostra, che la nuova stella '
+                      "apparita l'Ottobre 1604 non e cometa, ne stella... creata di nuovo... ma una "
+                      'di quelle, che furono da principio nel cielo.'),
+}
+
+
+def _entry_sources(name, records, warnings):
+    sources = []
+    indexed = {}
+    for raw in records:
+        if not isinstance(raw, dict):
+            continue
+        source = _parse_source(raw)
+        alias = source['alias']
+        if not alias or alias not in indexed:
+            indexed[alias] = len(sources)
+            sources.append(source)
+            continue
+        i = indexed[alias]
+        previous = sources[i]
+        if previous == source:
+            continue
+        pair = _HISTORICAL_CITATIONS.get((name, alias))
+        ids = [s['bibcode'] or s['name'] for s in (previous, source)]
+        if not pair or set(ids) != set(pair):
+            raise ValueError('Conflicting OSC source alias %s for %s' % (alias, name))
+        sources[i] = (previous, source)[ids.index(pair[0])]
+        warnings.append('Resolved OSC source alias %s to %s from original catalog input' % (alias, pair[0]))
+    return sources
+
+
 def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
     """The import plan for one OSC entry. Pure Python: safe to run without a database."""
     warnings: List[str] = []
-    sources = []
-    for raw in entry.get('sources') or []:
-        if isinstance(raw, dict):
-            sources.append(_parse_source(raw))
+    sources = _entry_sources(name, entry.get('sources') or [], warnings)
     known_aliases = {s['alias'] for s in sources}
 
     # Model data are not imported yet: rows citing a model are only counted.

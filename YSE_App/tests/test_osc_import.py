@@ -130,6 +130,23 @@ class OSCParserTests(SimpleTestCase):
     def setUp(self):
         self.plan = osc.parse_entry(NAME, entry())
 
+    def test_historical_citations_are_order_independent(self):
+        for (name, alias), (keep, discard) in osc._HISTORICAL_CITATIONS.items():
+            sources = [{'alias': alias, 'bibcode': keep},
+                       {'alias': alias, 'name' if discard.startswith('Discorso') else 'bibcode': discard}]
+            for rows in (sources, sources[::-1]):
+                plan = osc.parse_entry(name, {'sources': rows})
+                self.assertEqual([s['bibcode'] for s in plan['sources']], [keep])
+                self.assertTrue(any('Resolved OSC' in w for w in plan['warnings']))
+
+    def test_changed_or_unrecognized_source_collision_requires_review(self):
+        a = {'alias': '4', 'bibcode': '1996ApJ...459..438S'}
+        b = {'alias': '4', 'bibcode': 'another paper'}
+        for name in ('SN1006A', NAME):
+            with self.assertRaisesRegex(ValueError, 'Conflicting OSC source alias'):
+                osc.parse_entry(name, {'sources': [a, b]})
+        self.assertEqual(len(osc.parse_entry(NAME, {'sources': [a, a]})['sources']), 1)
+
     def test_transient_fields(self):
         t = self.plan['transient']
         self.assertEqual(t['name'], '2099zz')
