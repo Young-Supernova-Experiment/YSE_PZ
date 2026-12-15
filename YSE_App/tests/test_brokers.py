@@ -112,6 +112,7 @@ def reset_fake(alerts=None, photometry=None):
 
 
 class BaseAndRegistryTests(TestCase):
+    @override_settings(BROKERS_ENABLED=["antares", "alerce", "fake", "fink"])
     def test_registered_and_capabilities(self):
         slugs = registry.registered_slugs()
         for s in ("antares", "fink", "alerce", "fake"):
@@ -610,6 +611,7 @@ class IngestTests(TestCase):
         bf = BrokerFilter(name="x", broker="fake", criteria={"mag_max": 20}, query={"days": 1})
         bf.clean()
 
+    @override_settings(BROKERS_ENABLED=["antares", "alerce", "fake", "fink"])
     def test_commands(self):
         out = io.StringIO()
         call_command("brokers", stdout=out)
@@ -706,6 +708,7 @@ class CandidatePageTests(TestCase):
         r = self.client.post(reverse("candidate_save", args=[self.candidate.pk]), {"status": "Nope"}, follow=True)
         self.assertContains(r, "Could not save")
 
+    @override_settings(BROKERS_ENABLED=["antares", "alerce", "fake", "fink"])
     def test_brokers_status_json_and_sidebar_link(self):
         self.client.force_login(self.member)
         r = self.client.get(reverse("brokers_status_json"))
@@ -728,6 +731,7 @@ class CandidateApiTests(TestCase):
         self.outsider = create_test_user("outsider", is_staff=False)
         self.client = Client()
 
+    @override_settings(BROKERS_ENABLED=["antares", "alerce", "fake", "fink"])
     def test_brokers_endpoint(self):
         self.client.force_login(self.member)
         r = self.client.get("/api/brokers/")
@@ -802,3 +806,13 @@ class CandidateApiTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("linked to existing", r.json()["note"])
         self.assertEqual(Transient.objects.count(), 1)
+
+
+class PausedBrokerTests(TestCase):
+    @override_settings(BROKERS_ENABLED=[])
+    def test_implicit_list_skips_failing_providers(self):
+        for slug in ("fink", "lasair"):
+            self.assertIn(slug, registry.registered_slugs())
+            self.assertNotIn(slug, registry.enabled_slugs())
+            self.assertIsNone(registry.get_provider(slug))
+        self.assertIn("alerce", registry.enabled_slugs())
