@@ -423,6 +423,25 @@ class OSCWriterTests(TestCase):
         writer = Writer(self.user)
         self.assertNotEqual(writer.band(self.nocam, 'R'), writer.band(self.nocam, 'r'))
 
+    def test_unabsorbed_xray_flux_units(self):
+        from YSE_App.services.catalog_photometry import native_values
+        from YSE_App import view_utils
+
+        data = entry()
+        xray = next(p for p in data['photometry'] if 'energy' in p)
+        xray.update(unabsorbedflux='2e-14', e_unabsorbedflux='3e-15')
+        self.apply(data=data)
+        row = TransientPhotData.objects.select_related('catalog_info', 'band__instrument').get(
+            catalog_info__unabsorbedflux__isnull=False)
+        info = row.catalog_info
+        self.assertIn(('unabsorbedflux', 2e-14, 'ergs/s/cm^2', 3e-15), list(native_values(info)))
+        view_utils._load_heavy_plot_stack()
+        self.assertEqual(len(view_utils._native_panels([row], 400)), 2)
+        info.u_flux = None
+        self.assertIsNone(info.u_unabsorbedflux)
+        info.extra = {'u_unabsorbedflux': 'W/m²'}
+        self.assertEqual(info.u_unabsorbedflux, 'W/m²')
+
     def test_new_transient_takes_everything_from_the_osc(self):
         result = self.apply()
         self.assertTrue(result['created'])

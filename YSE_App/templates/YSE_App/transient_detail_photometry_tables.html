@@ -103,6 +103,9 @@
                 {% if info.upperlimit %}Upper limit {% elif info.lowerlimit %}Lower limit {% endif %}
                 {% if allphot.mag == None %}
                     {% if info.flux != None %}{{ info.flux }}{% if info.e_flux != None %} ± {{ info.e_flux }}{% endif %} {{ info.u_flux }} {% endif %}
+                    {% if info.unabsorbedflux != None %}
+                        <span>Unabsorbed flux {{ info.unabsorbedflux }}{% if info.e_unabsorbedflux != None %} ± {{ info.e_unabsorbedflux }}{% endif %} {{ info.u_unabsorbedflux|default:"unit unknown" }}</span>
+                    {% endif %}
                     {% if info.fluxdensity != None %}{{ info.fluxdensity }}{% if info.e_fluxdensity != None %} ± {{ info.e_fluxdensity }}{% endif %} {{ info.u_fluxdensity }} {% endif %}
                     {% if info.countrate != None %}{{ info.countrate }}{% if info.e_countrate != None %} ± {{ info.e_countrate }}{% endif %} {{ info.u_countrate }} {% endif %}
                     {% if info.luminosity != None %}{{ info.luminosity }} {{ info.u_luminosity }} {% endif %}
