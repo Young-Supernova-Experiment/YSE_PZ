@@ -90,18 +90,24 @@ class InstrumentResolver:
     def _lookup(self, telescope, instrument, mjd):
         from YSE_App.models import Instrument
 
+        from .provenance import EXACT
         table = self._alias_table()
         variants = string_variants(telescope, instrument)
         # #1096: An accent-insensitive MySQL alias load can retain just one spelling.
         tel, inst = variants[0]
         if self.catalog == 'OSC' and not inst and tel in ('sanchez', 'sánchez'):
             variants.append(('sánchez' if tel == 'sanchez' else 'sanchez', ''))
+        exact = self.catalog == 'OSC' and (tel, inst) in EXACT
         for variant in variants:
             if variant == ('', ''):
                 continue
             for lo, hi, inst in sorted(table.get(variant, ()), key=lambda item: item[:2] == (None, None)):
                 if (lo is None or (mjd is not None and mjd >= lo)) and (hi is None or (mjd is not None and mjd < hi)):
-                    return inst
+                    if not exact or (_norm(inst.telescope.name), _norm(inst.name)) == variants[0]:
+                        return inst
+        if exact:
+            matches = _target_matches(telescope, instrument)
+            return matches[0] if len(matches) == 1 else None
         for _, inst_name in string_variants(telescope, instrument):
             if inst_name:
                 qs = Instrument.objects.filter(name__iexact=inst_name)
@@ -149,6 +155,10 @@ class Rules:
 
     def rule_target(self, telescope: Optional[str], instrument: Optional[str]) -> Optional[Target]:
         tel, inst = _clean(telescope), _clean(instrument)
+        from .provenance import EXACT
+        pair = EXACT.get((_norm(tel), _norm(inst)))
+        if pair:
+            return Target(*pair, None, 'rule')
         for compiled, rule in self.rules:
             groups = []
             matched = True
@@ -324,13 +334,14 @@ def census(entries: Iterable[Tuple[str, dict]]) -> Counter:
 
     counts: Counter = Counter()
     for _, entry in entries:
-        references = {osc.to_text(s.get('alias')): osc.to_text(s.get('bibcode'), 32)
-                      for s in entry.get('sources') or [] if isinstance(s, dict)}
-        for row in entry.get('photometry') or []:
-            if isinstance(row, dict) and 'model' not in row:
-                tel, inst = osc.photometry_origin(row, references)
-                counts[('photometry', tel or '', inst or '')] += 1
-        for row in entry.get('spectra') or []:
-            if isinstance(row, dict):
-                counts[('spectra', row.get('telescope') or '', row.get('instrument') or '')] += 1
+        from .provenance import Origins
+        sources = [osc._parse_source(s) for s in entry.get('sources') or [] if isinstance(s, dict)]
+        dec = osc._best([osc._parse_quantity('dec', q) for q in entry.get('dec') or []
+                         if isinstance(q, dict) and q.get('model') in (None, '')])
+        origins = Origins(sources, osc.sexagesimal_to_degrees(dec['value'], dec['u_value'], False) if dec else None)
+        for kind in ('photometry', 'spectra'):
+            for row in entry.get(kind) or []:
+                if isinstance(row, dict) and row.get('model') in (None, ''):
+                    tel, inst = origins.resolve(row, kind)
+                    counts[(kind, tel or '', inst or '')] += 1
     return counts

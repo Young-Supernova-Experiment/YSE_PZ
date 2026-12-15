@@ -196,7 +196,8 @@ class Planner:
         return self.resolver.resolve(phot_set['telescope'], phot_set['instrument'], phot_set['points'][0]['mjd'])
 
     def spectrum_instrument(self, spectrum: dict) -> Instrument:
-        return self.resolver.resolve(spectrum['telescope'], spectrum['instrument'], spectrum['mjd'])
+        return self.resolver.resolve(spectrum['telescope'], spectrum['instrument'],
+                                     None if spectrum['info'].get('time_missing') else spectrum['mjd'])
 
     def photometry_decisions(self, plan: dict, transient: Optional[Transient]) -> Dict[tuple, tuple]:
         """``{(set index, point index): (decision, Match or None)}`` against the transient's data."""
@@ -207,7 +208,8 @@ class Planner:
             for pi, p in enumerate(phot_set['points']):
                 info = p['info']
                 uncertain = (inst.name == 'Unknown' or p['mag'] is None or info['upperlimit'] or info['lowerlimit']
-                             or (info.get('extra') or {}).get('yse_reduction'))
+                             or (info.get('extra') or {}).get('yse_reduction')
+                             or (info.get('extra') or {}).get('yse_origin', {}).get('review'))
                 new.append(matching.Obs(key=(si, pi), mjd=p['mjd'], instrument_id=inst.id, band=p['band'],
                                         mag=p['mag'], uncertain=bool(uncertain)))
         found = {}
@@ -222,8 +224,10 @@ class Planner:
         new = []
         for i, s in enumerate(plan['spectra']):
             waves = [p[0] for p in s['pixels']]
-            new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=self.spectrum_instrument(s).id,
-                                    uncertain=bool(s['info'].get('time_missing') or
+            inst = self.spectrum_instrument(s)
+            new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=inst.id,
+                                    uncertain=bool(inst.name == 'Unknown' or s['info'].get('time_missing') or
+                                                   (s['info'].get('extra') or {}).get('yse_origin', {}).get('review') or
                                                    'NOT_FLUX_CALIBRATED' in s['quality_flags']),
                                     wavelength_min=min(waves), wavelength_max=max(waves)))
         found = {}
