@@ -167,6 +167,8 @@ class PilotTests(SimpleTestCase):
                         for p in g['points']]
             self.assertEqual(roles(), ['alternate', None, None, 'preferred', None, None])
             data['photometry'].append(data['photometry'][0].copy())
+            self.assertEqual(roles(), ['alternate', None, None, 'preferred', None, None])
+            data['photometry'][-1]['magnitude'] = 21.1
             self.assertEqual(roles(), [None] * 7)
 
     def test_fiber_requires_matching_spectrum(self):
