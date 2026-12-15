@@ -1,0 +1,73 @@
+{% extends "YSE_App/base.html" %}
+{% block content %}
+<section class="content-header"><h1>My observing runs</h1></section>
+<section class="content">
+    {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
+    <p>PIs and deputies can edit their own groups on runs they can access. Only PIs can transfer a run or manage its deputies.
+        Transferring a run clears its run deputies. Program deputies apply only when the PIs match.
+        This page leaves allocations and individual observations unchanged.</p>
+    {% if not token %}
+    <form method="get" class="mb-3">
+        <label>Find a telescope or PI <input name="q" value="{{ term }}"></label>
+        <button type="submit" class="btn btn-default">Filter</button>
+    </form>
+    {% endif %}
+    <form method="post">
+        {% csrf_token %}
+        {% if token %}
+            <h2>Review {{ runs|length }} selected run{{ runs|length|pluralize }}</h2>
+            <p><strong>{{ action_label }}</strong> · {{ target }}</p>
+            {% for field in form %}{{ field.as_hidden }}{% endfor %}
+        {% else %}
+            {{ form.as_p }}
+            <button type="submit" class="btn btn-primary">Preview changes</button>
+            <output id="run-count" aria-live="polite">0 selected</output>
+        {% endif %}
+        <div class="table-responsive">
+        <table class="table table-striped">
+            <thead><tr>
+                <th>{% if not token %}<label><input type="checkbox" id="run-all"> Select all results</label>{% else %}Selected{% endif %}</th>
+                <th>Telescope</th><th>Dates</th><th>Your role</th><th>PI</th><th>Groups</th><th>Run deputies</th><th>Program deputies</th>
+            </tr></thead>
+            <tbody>
+            {% for run in runs %}
+                <tr>
+                    <td>{% if token %}<input type="hidden" name="run" value="{{ run.pk }}">✓{% else %}
+                        <input type="checkbox" name="run" value="{{ run.pk }}" aria-label="Select {{ run.telescope }} {{ run.begin_date_valid|date:'Y-m-d' }}">
+                    {% endif %}</td>
+                    <td>{{ run.telescope.name }}</td>
+                    <td>{{ run.begin_date_valid|date:"Y-m-d" }} – {{ run.end_date_valid|date:"Y-m-d" }}</td>
+                    <td>{% if run.principal_investigator.user_id == user.pk %}PI{% else %}Deputy{% endif %}</td>
+                    <td>{{ run.principal_investigator.name }}</td>
+                    <td>{{ run.groups.all|join:", "|default:"Everyone" }}</td>
+                    <td>{% for d in run.run_deputies.all %}{{ d.user.username }} {% empty %}—{% endfor %}</td>
+                    <td>{% if run.allocation_id and run.allocation.principal_investigator_id == run.principal_investigator_id %}
+                        {% for d in run.allocation.delegates.all %}{{ d.user.username }} {% empty %}—{% endfor %}
+                    {% else %}—{% endif %}</td>
+                </tr>
+            {% empty %}<tr><td colspan="8">No matching runs you manage.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% if token %}
+            <button class="btn btn-primary" name="confirm" value="{{ token }}">Apply to {{ runs|length }} runs</button>
+            <a href="{% url 'run_permissions' %}">Cancel</a>
+        {% endif %}
+    </form>
+</section>
+<script>
+(function () {
+    const all = document.getElementById('run-all');
+    if (!all) return;
+    const rows = Array.from(all.form.querySelectorAll('input[name="run"]'));
+    function count() {
+        const n = rows.filter(row => row.checked).length;
+        all.indeterminate = n > 0 && n < rows.length;
+        all.checked = n > 0 && n === rows.length;
+        document.getElementById('run-count').textContent = n + ' selected';
+    }
+    all.addEventListener('change', () => { rows.forEach(row => row.checked = all.checked); count(); });
+    rows.forEach(row => row.addEventListener('change', count));
+})();
+</script>
+{% endblock %}
