@@ -149,3 +149,37 @@ class PilotTests(SimpleTestCase):
     def test_only_limits(self):
         rows = [dict(entry='Example', counts={'photometry_by_kind': {'limit': 2}}, preview={'action':'create'})]
         self.assertEqual(dict(report.pilot_candidates(rows))['only limits'], 'Example')
+
+    def test_sdss_exact_release_pairs(self):
+        from YSE_App.catalog_import.reductions import SAKO, SDSS_EARLIER
+        for earlier in SDSS_EARLIER:
+            data = {'sources': [{'alias': '1', 'bibcode': earlier}, {'alias': '2', 'bibcode': SAKO}],
+                    'photometry': [dict(time=mjd, telescope='SDSS', magnitude=21, system='SDSS',
+                                        band=b, upperlimit=limit, source=source)
+                                   for mjd, b, limit, source in [(55000, 'g', False, '1'),
+                                                                (55000, 'g', True, '2'),
+                                                                (55001, 'r', False, '1'),
+                                                                (55001.001, 'r', False, '2'),
+                                                                (55002, 'R', False, '1'),
+                                                                (55002, 'r', False, '2')]]}
+            def roles():
+                return [phot.reduction(p['info']['extra']) for g in osc.parse_entry('Example', data)['photometry_sets']
+                        for p in g['points']]
+            self.assertEqual(roles(), ['alternate', None, None, 'preferred', None, None])
+            data['photometry'].append(data['photometry'][0].copy())
+            self.assertEqual(roles(), [None] * 7)
+
+    def test_fiber_requires_matching_spectrum(self):
+        filename = 'GM13_0123_53111_022.dat'
+        header = dict(PLATEID=123, MJD=53111, FIBERID=22, RA=11, DEC=22, PLUG_RA=12, PLUG_DEC=23)
+        row = positions.fiber_position(filename, header, 'synthetic')
+        self.assertEqual((row['ra'], row['dec']), (12, 23))
+        self.assertIsNone(positions.fiber_position(filename, dict(header, FIBERID=23), 'synthetic'))
+        self.assertIsNone(positions.fiber_position(filename, dict(header, PLUG_RA=400), 'synthetic'))
+        plan = dict(entry_name='Example', transient=dict(ra=None, dec=None))
+        with self.assertRaises(ValueError):
+            positions.supplement(plan, {'Example': row})
+        plan['spectra'] = [{'info': {'filename': filename}}]
+        positions.supplement(plan, {'Example': row})
+        self.assertTrue(positions.approximate(plan['extra']))
+        self.assertIn('fiber', row['note'])

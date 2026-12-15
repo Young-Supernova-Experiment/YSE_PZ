@@ -147,11 +147,14 @@ def match_transient(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSE
     if alt is not None:
         return alt.transient, 'alternate name %s' % alt.name
     t = plan['transient']
+    from .positions import approximate, position_note
+    if approximate(plan.get('extra')):
+        return None, ''
     if t['ra'] is not None and t['dec'] is not None and match_radius > 0:
         best, best_sep = None, None
         for cand in Transient.objects.filter(_box(t['ra'], t['dec'], match_radius)).only('id', 'name', 'ra', 'dec'):
             sep = _separation_arcsec(t['ra'], t['dec'], cand.ra, cand.dec)
-            if sep <= match_radius and (best_sep is None or sep < best_sep):
+            if sep <= match_radius and (best_sep is None or sep < best_sep) and not position_note(cand):
                 best, best_sep = cand, sep
         if best is not None:
             return Transient.objects.get(pk=best.pk), 'position (%.2f arcsec from %s)' % (best_sep, best.name)

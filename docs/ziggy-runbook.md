@@ -3875,6 +3875,8 @@ Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and work
 
 ## 6 · Changelog
 
+* 2026-12-15 v139, **OSC SDSS releases and fiber coordinates** (#1142, #1143). No deployment action. Before importing, review position supplements and confirm alternate flags with /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md.
+
 * 2026-12-15 v138, **OSC observing logs** (#1140). No deployment action. Review the reported EFOSC2 epoch discrepancy before ingestion. Original timestamps are preserved.
 
 * 2026-12-15 v137, **OSC GMOS site names** (#1138). No deployment action. Before loading, review the existing northern GMOS record for an in-place rename to GMOS-N to avoid splitting its history. Recompute the alias plan.
