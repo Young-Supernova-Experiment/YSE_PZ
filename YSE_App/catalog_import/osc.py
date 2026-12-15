@@ -770,6 +770,9 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
     seen = set()
     duplicates = 0
     discovery = tns.name(name) if tns and re.fullmatch(r'(SN|AT)?[0-9]{4}[a-zA-Z]+', name) else None
+    single_discovery = discovery and sum(
+        1 for r in entry.get('photometry') or [] if isinstance(r, dict) and not r.get('band')
+        and any(origins.names.get(a) == 'Transient Name Server' for a in source_aliases(r.get('source')))) == 1
     for raw in entry.get('photometry') or []:
         if not isinstance(raw, dict):
             continue
@@ -783,13 +786,19 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         tel, inst = origins.resolve(raw, 'photometry', info, warnings)
         if not tel and not inst and (info['telescope'] or info['instrument']):
             warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
-        reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery)
+        dates = [q['value'] for q in quantities.get('discoverdate', [])
+                 if set(q['source_aliases']) == set(point['source_aliases'])] if single_discovery else []
+        reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery, dates)
         # Keep different filters, reductions, limits and facilities even at the same time.
-        if point['source_aliases'] and point['mag'] is not None:
+        if point['source_aliases'] and any(v is not None for v in (
+                point['mag'], info['flux'], info['fluxdensity'], info['countrate'])):
             identity = (tel, inst, tuple(sorted(point['source_aliases'])), point['mjd'], point['band'],
                         point['mag'], point['mag_sys'], info['bandset'], info['observatory'], info['survey'],
                         bool(info['upperlimit']), bool(info['lowerlimit']), info['time_start'], info['time_end'],
-                        info.get('reducer'), info.get('flux'), info.get('fluxdensity'), info.get('countrate'))
+                        info['reducer'], info['flux'], info['fluxdensity'], info['countrate'], info['u_flux'],
+                        info['u_fluxdensity'], info['u_countrate'], info['frequency'], info['u_frequency'],
+                        info['energy_low'], info['energy_high'], info['u_energy'], info['wavelength'], info['u_wavelength'],
+                        tuple(info.get(k) for k in ('host', 'includeshost', 'synthetic', 'simulated', 'kcorrected')))
             if identity in seen:
                 duplicates += 1
                 continue

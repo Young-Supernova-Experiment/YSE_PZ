@@ -18,7 +18,7 @@ CUMBRES = ('LCOGT', 'Unknown')
 NETWORK = {'lcogt': CUMBRES, 'las cumbres': CUMBRES, 'las cumbres observatory': CUMBRES, 'lcogt/ftn': ('Faulkes Telescope North', 'Unknown'),
            'lco-2m': ('LCOGT 2m', 'Unknown'), 'lco 2 m': ('LCOGT 2m', 'Unknown')}
 ONE_METER = {('LCOGT 1m', camera) for camera in ('Unknown', 'CCD Camera', 'Sinistro')}
-EXACT = {*PAPER_PAIRS.values(), CLAY, *NETWORK.values(), *ONE_METER}
+EXACT = {*PAPER_PAIRS.values(), CLAY, ('Swope', 'C40IRC'), ('du Pont', 'C100IRC'), ('du Pont', 'Unknown'), *NETWORK.values(), *ONE_METER}
 
 
 def setup(t, i, papers, start, end, kind):
@@ -29,6 +29,18 @@ def setup(t, i, papers, start, end, kind):
     if papers == {'2016AJ....151...33G'} and i in ('', 'unknown'):
         return PAPER_PAIRS.get(t)
     if t == 'lco' and not i and papers == {'2017MNRAS.472.3437G'}:
+        return CUMBRES
+    if t == 'lco-1m' and i == 'sinistro':
+        return 'LCOGT 1m', 'Sinistro'
+    if not i and papers == {'2002AJ....124.2905S'}:
+        if t == 'lco 1 m/c40irc':
+            return 'Swope', 'C40IRC'
+        if t == 'lco 2.5 m/c100irc':
+            return 'du Pont', 'C100IRC'
+    if t in ('lco 2.5 m', 'lco 2.5m') and not i and papers in (
+            {'2004AJ....127.1664K'}, {'2004AJ....128.3034K'}):
+        return 'du Pont', 'Unknown'
+    if t == 'faulkes telescope south/1-m lcogt' and not i:
         return CUMBRES
     if t in NETWORK and i in ('', 'unknown'):
         return NETWORK[t]
@@ -60,7 +72,7 @@ def filename_mjd(filename):
     return float((date - osc.MJD_EPOCH.date()).days)
 
 
-def discovery_band(point, record):
+def discovery_band(point, record, discovery_dates):
     if not record or point['band'] != 'Unknown' or point['mag'] is None:
         return
     band = record.get('filter')
@@ -70,17 +82,22 @@ def discovery_band(point, record):
     except (KeyError, TypeError, ValueError):
         return
     if (not band or band.lower() in ('other', 'unknown', 'none', 'clear?', '-') or len(band) > 64 or mag is None
-            or abs(mag - point['mag']) > 0.050001 or osc.mjd_to_datetime(point['mjd']).date() != date):
+            or abs(mag - point['mag']) > 0.050001):
+        return
+    # Latest Supernovae supplies a rounded maximum, often noon before the
+    # discovery day. Require an independent, same-source OSC discovery date.
+    offset = (date - osc.MJD_EPOCH.date()).days - point['mjd']
+    if not -1 < offset <= 0 and not (offset == 0.5 and discovery_dates == [date.strftime('%Y/%m/%d')]):
         return
     info = point['info']
     if info['upperlimit'] or info['lowerlimit']:
         return
     point['band'] = band
     info['extra'] = dict(info.get('extra') or {}, yse_tns_filter={
-        'name': record['objname'], 'date': record['discoverydate'], 'mag': mag, 'band': band})
+        'name': record['objname'], 'date': record['discoverydate'], 'mag': mag, 'band': band, 'offset_days': offset})
 
 
-def normalize(point, t, i, sources, record):
+def normalize(point, t, i, sources, record, dates):
     t, i = (t or '').lower(), (i or '').lower()
     if 'swift' in (t, i) or 'uvot' in (t, i) or t == 'swift/uvot':
         if point['band'].lower() in ('u', 'b', 'v', 'w1', 'w2', 'm2', 'uvw1', 'uvw2', 'uvm2', 'white'):
@@ -88,4 +105,4 @@ def normalize(point, t, i, sources, record):
     if 'kait4' in (t, i) and point['band'].lower() == 'clear':
         point['band'] = 'clear'
     if 'Transient Name Server' in sources:
-        discovery_band(point, record)
+        discovery_band(point, record, dates if sources == {'Transient Name Server', 'Latest Supernovae'} else [])

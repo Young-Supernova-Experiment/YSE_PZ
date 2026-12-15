@@ -235,3 +235,18 @@ class ReviewDecisionsTests(SimpleTestCase):
         groups = osc.parse_entry('Synthetic', data)['photometry_sets']
         self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in groups],
                          ['preferred', 'alternate', None, None])
+
+    def test_rounded_discovery_requires_same_sources_and_date(self):
+        tns = tns_public.PublicObjects([dict(name='2019xyz', discoverydate='2019-11-04', discoverymag='19.56',
+                                             filter='g')])
+        entry = {'sources': [dict(alias='1', name='Transient Name Server'), dict(alias='2', name='Latest Supernovae')],
+                 'discoverdate': [dict(value='2019/11/04', source='1,2')],
+                 'photometry': [dict(time=58790.5, magnitude=19.6, source='1,2')]}
+        def band():
+            return osc.parse_entry('AT2019xyz', entry, tns=tns)['photometry_sets'][0]['points'][0]['band']
+        self.assertEqual(band(), 'g')
+        entry['discoverdate'][0]['source'] = '2'
+        self.assertEqual(band(), 'Unknown')
+        entry['discoverdate'][0]['source'] = '1,2'
+        entry['photometry'][0]['magnitude'] = 20
+        self.assertEqual(band(), 'Unknown')
