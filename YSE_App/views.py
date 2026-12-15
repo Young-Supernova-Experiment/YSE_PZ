@@ -1125,13 +1125,22 @@ def _yse_home_section_tuple(request, section):
     return (table, anchor, transientfilter)
 
 
+def _gpc_observations_for_night(night):
+    """Only query a survey window when both endpoints are known."""
+    if night['sunset_mjd'] is None or night['sunrise_mjd'] is None:
+        return SurveyObservation.objects.none()
+    start, end = night['sunset_mjd'] - 0.1, night['sunrise_mjd'] + 0.1
+    return SurveyObservation.objects.filter(
+        Q(mjd_requested__gte=start) | Q(obs_mjd__gte=start),
+        Q(mjd_requested__lte=end) | Q(obs_mjd__lte=end),
+        survey_field__instrument__name__startswith='GPC',
+    ).select_related()
+
+
 def _ps1_survey_fields(telescope, ut_obs_date):
     """SurveyFields observed (or requested) by GPC between sunset and sunrise of ``ut_obs_date``."""
     night = twilight_times(telescope, ut_obs_date)
-    survey_obs = SurveyObservation.objects.filter(
-        Q(mjd_requested__gte = night['sunset_mjd']-0.1) | Q(obs_mjd__gte = night['sunset_mjd']-0.1)).\
-        filter(Q(mjd_requested__lte = night['sunrise_mjd']+0.1) | Q(obs_mjd__lte = night['sunrise_mjd']+0.1)).\
-        filter(survey_field__instrument__name__startswith = 'GPC').select_related()
+    survey_obs = _gpc_observations_for_night(night)
     field_pk = survey_obs.values('survey_field').distinct()
     return SurveyField.objects.filter(pk__in = field_pk).filter(~Q(obs_group__name='ZTF')).select_related()
 
@@ -1455,10 +1464,7 @@ def yse_observing_night(request, obs_date):
     moon_illum = night['moon_illum']
 
     # get follow requests for telescope/date
-    survey_obs = SurveyObservation.objects.filter(
-        Q(mjd_requested__gte = night['sunset_mjd']-0.1) | Q(obs_mjd__gte = night['sunset_mjd']-0.1)).\
-        filter(Q(mjd_requested__lte = night['sunrise_mjd']+0.1) | Q(obs_mjd__lte = night['sunrise_mjd']+0.1)).\
-        filter(survey_field__instrument__name__startswith = 'GPC').select_related()
+    survey_obs = _gpc_observations_for_night(night)
     obs_table = YSEObsNightTable(survey_obs,obs_date=obs_date,telescope=telescope)
 
     if request.META['QUERY_STRING']:
