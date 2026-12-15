@@ -561,11 +561,22 @@ class QueueExecutionTests(AnalysisBase):
         self.assertEqual(svc.fail_timed_out_runs(), 1)
         run.refresh_from_db()
         self.assertEqual(run.status, ExternalServiceRun.STATUS_FAILED)
-        self.assertIn("timed out", run.error)
+        self.assertIn("timed out after 60 s running", run.error)
         fresh = svc.start_analysis(self.bazin, self.transient, self.user, dispatch=False)
         self.assertEqual(svc.fail_timed_out_runs(), 0)
         fresh.refresh_from_db()
         self.assertEqual(fresh.status, ExternalServiceRun.STATUS_PENDING)
+
+    def test_queue_timeout_is_distinct_from_execution_limit(self):
+        self.sncosmo.timeout_seconds = 3600
+        self.sncosmo.save(update_fields=["timeout_seconds"])
+        run = svc.start_analysis(self.sncosmo, self.transient, self.user, dispatch=False)
+        for seconds in (1201, 3601, 7200):
+            self.assertEqual(svc.fail_timed_out_runs(now=run.created_date + datetime.timedelta(seconds=seconds)), 0)
+        self.assertEqual(svc.fail_timed_out_runs(now=run.created_date + datetime.timedelta(seconds=7201)), 1)
+        run.refresh_from_db()
+        self.assertEqual(run.attempts, 0)
+        self.assertIn("waiting in the queue", run.error)
 
     def test_attachment_size_cap(self):
         run = svc.start_analysis(self.bazin, self.transient, self.user, dispatch=False)
