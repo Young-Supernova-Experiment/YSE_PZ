@@ -1128,10 +1128,15 @@ def _add_legend_grid(ax, legend_items, plot_width):
     """
     from bokeh.models import LegendItem
 
-    columns = [
-        [(label, renderers) for label, renderers, _column in items]
-        for _column, items in group_consecutive(legend_items, key=lambda item: item[2])
-    ]
+    # Several band records can share a label (ATLAS c and cyan-ATLAS,
+    # ZTF g and g-ZTF). Keep each renderer and its visibility callbacks,
+    # but let one click control them all (#980, #982).
+    columns = []
+    for _column, items in group_consecutive(legend_items, key=lambda item: item[2]):
+        by_label = {}
+        for label, renderers, _key in items:
+            by_label.setdefault(label, []).extend(renderers)
+        columns.append(list(by_label.items()))
     blocks = legend_column_blocks([[label for label, _r in column] for column in columns], plot_width)
     common = dict(
         click_policy='hide',
@@ -1197,7 +1202,7 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     if _plot_html_cache_enabled():
         user_key = group_access_plot_cache_token(request.user)
         cache_key = (
-            f'lc_summary_v4_{transient_id}_{_transient_phot_cache_token(transient_id)}'
+            f'lc_summary_v5_{transient_id}_{_transient_phot_cache_token(transient_id)}'
             f'_{user_key}_w{_requested_plot_width(request, 500)}' + ('_salt' if salt2 else '')
         )
         cached_html = cache.get(cache_key)
@@ -1289,7 +1294,8 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     # Upper limits (for the y-range): once, not once per band (#254)
     upperlimmjd, upperlimmag = [], []
     for idx, p in enumerate(phot_values):
-        if p["flux"] and p["flux_zero_point"] and p["flux"] + 3 * p["flux_err"] > 0:
+        if (p["flux"] and p["flux_zero_point"] and p["flux_err"] is not None
+                and p["flux"] + 3 * p["flux_err"] > 0):
             upperlimmjd.append(mjd[idx])
             upperlimmag.append(-2.5 * np.log10(p["flux"] + 3 * p["flux_err"]) + p["flux_zero_point"])
 
@@ -1520,7 +1526,7 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
     if _plot_html_cache_enabled():
         user_key = group_access_plot_cache_token(request.user)
         cache_key = (
-            f'lc_detail_v9_{transient_id}_{_transient_phot_cache_token(transient_id)}'
+            f'lc_detail_v10_{transient_id}_{_transient_phot_cache_token(transient_id)}'
             f'_{user_key}_w{plot_width}' + ('_bazin' if bazin else '')
             + (f'_salt{salt_run.pk if salt_run is not None else 0}' if salt2 else '')
         )
@@ -1540,11 +1546,6 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
         return django.http.HttpResponse('')
 
     limmjd = None
-    salt2mjd = np.array([])
-    salt2flux = np.array([])
-    salt2fluxerr = np.array([])
-    zpsys = np.array([])
-    salt2band = np.array([])
     bazin_series = []
 
     band_lookup = {
@@ -1563,10 +1564,6 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
     flagged = np.array([_phot_flagged(p) for p in phot_rows], dtype=bool)
     mag_sys = np.array([p.mag_sys.name if p.mag_sys else 'None' for p in phot_rows])
     band = np.array([p.band_id for p in phot_rows], dtype=int)
-    band_name = np.array([band_lookup[b].name for b in band])
-    instrument_name = np.array([band_lookup[b].instrument.name for b in band])
-    disp_symbol = np.array([band_lookup[b].disp_symbol for b in band])
-    disp_color = np.array([band_lookup[b].disp_color for b in band])
     # Detection / upper-limit classification shared with the stored
     # statistics (services.phot_points, #368): the triangles this plot draws
     # are the limits the Photometry statistics block counts.
@@ -1580,7 +1577,6 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
     )
     is_ulim = np.isfinite(ulim_mags)
 
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
     TOOLTIPS = [
         ('mag','$y'),
         ('telescope','@telescope'),
@@ -1589,53 +1585,25 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
         ('dq','@data_quality'),
         ('magsys','@magsys')]
     ax=figure(plot_width=240,plot_height=240,sizing_mode='scale_width')#,tooltips=TOOLTIPS)#'stretch_both')
-    bandunq,idx = np.unique(band,return_index=True)
-    series_order = _legend_series_order([band_lookup[b] for b in bandunq])
-    bandunq, idx = bandunq[series_order], idx[series_order]
-    count = 0
+    bandunq = np.unique(band)
+    bandunq = bandunq[_legend_series_order([band_lookup[b] for b in bandunq])]
     legend_it = []
     flagged_pairs, n_flagged = [], 0
     upperlimmag,upperlimmjd = np.array([]),np.array([])
-    for bs,bn,b,bc,bsym,inn in zip(
-            bandunq,band_name[idx],band[idx],disp_color[idx],disp_symbol[idx],instrument_name[idx]):
-        band_obj = band_lookup[b]
-        tel_name = (
-            band_obj.instrument.telescope.name
-            if band_obj.instrument.telescope_id
-            else None
-        )
+    for count, band_id in enumerate(bandunq):
+        band_obj = band_lookup[band_id]
+        inn, tel_name = _band_instrument_names(band_obj)
+        bn = band_obj.name
         legend_label = plot_legend_label(bn, instrument_name=inn, telescope_name=tel_name)
         short_filter = display_filter_label(bn)
         tel_label = telescope_display_name(inn, tel_name)
-        color = band_display_color(bn, bc, fallback_index=count)
-        count += 1
-        symbol = telescope_display_symbol(inn, bsym, tel_name)
-        if symbol and symbol != 'inverted_triangle':
-            try:
-                plotmethod = getattr(ax, symbol)
-            except AttributeError:
-                plotmethod = getattr(ax, 'triangle')
-        else:
-            plotmethod = getattr(ax, 'triangle')
-        if bsym != 'asterisk': size=7
-        else: size=20
+        color = band_display_color(bn, band_obj.disp_color, fallback_index=count)
+        symbol = telescope_display_symbol(inn, band_obj.disp_symbol, tel_name)
+        plotmethod = getattr(ax, symbol, ax.triangle)
+        size = 20 if symbol == "asterisk" else 7
 
-        if salt2:
-            bandkey = 'Band: %s - %s'%(inn,bn)
-            if bandkey in bandpassdict.keys():
-                iBand = (band_name == bn) & (mags != None)
-                salt2mag_errs = mag_errs[iBand]
-                salt2mag_errs[(salt2mag_errs < 0.01) | (salt2mag_errs == None)] = 0.01
-                salt2mjd = np.append(salt2mjd,mjds[iBand])
-                fluxes_single = 10**(-0.4*(mags[iBand]-27.5))
-                salt2flux = np.append(salt2flux,fluxes_single)
-                salt2fluxerr = np.append(salt2fluxerr,fluxes_single*salt2mag_errs*0.4*np.log(10))
-                salt2band = np.append(salt2band,[bandpassdict[bandkey]]*len(salt2mag_errs))
-                if 'bessell' in bandpassdict[bandkey]: zpsys = np.append(zpsys,['Vega']*len(mag_errs[iBand]))
-                else: zpsys = np.append(zpsys,['AB']*len(mag_errs[iBand]))
-
-        iSeries = (band_name == bn) & (instrument_name == inn)
-        # all of the band's points: the y range and the SALT2 input as before #84
+        iSeries = band == band_id
+        # The y range includes the band's flagged points too (#84).
         iPlotAll = iSeries & is_det
         iUlimAll = iSeries & is_ulim
         # flagged points are their own (muted) glyph set (#84)
@@ -1725,24 +1693,27 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
 
     ax.xaxis.axis_label = 'MJD'
     ax.yaxis.axis_label = 'Mag'
-    # the limit arrows reach ULIM_ARROW_MAG below the limit (#860)
-    upperlimmag = upperlimmag + ULIM_ARROW_MAG
-    if len(mjds[disc_points == 1]):
-        limmjd = np.min(mjds[disc_points == 1])-30
-        ax.x_range=Range1d(limmjd,x_end)
-        ax.extra_x_ranges = {"dateax": Range1d(limmjd,x_end)}
-        ax.y_range = Range1d(np.max(np.append(mags[mags != None][mjds[mags != None] > limmjd],upperlimmag[upperlimmjd > limmjd]))+0.25,
-                             np.min(mags[mags != None][mjds[mags != None] > limmjd])-0.5)
+    # The limit arrows reach ULIM_ARROW_MAG below the limit (#860).
+    visible_mags = mags.astype(float)
+    if disc_points.any():
+        limmjd = np.min(mjds[disc_points]) - 30
+        minmjd = limmjd
+        visible_mags = visible_mags[mjds > limmjd]
+        upperlimmag = upperlimmag[upperlimmjd > limmjd]
     else:
+        minmjd = np.min(mjds) - 10
         if transient.disc_date is not None:
-            minmjd = np.max([np.min(mjds)-10,date_to_mjd(transient.disc_date)-30])
-        else:
-            minmjd = np.min(mjds)-10
-        ax.x_range=Range1d(minmjd,x_end)
-        ax.extra_x_ranges = {"dateax": Range1d(minmjd,x_end)}
-        ax.y_range=Range1d(np.max(np.append(mags[mags != None],upperlimmag))+0.25,np.min(mags[mags != None])-0.5)
-        
-    #ax.y_range=Range1d(np.max(mags[mags != None])+0.25,np.min(mags[mags != None])-0.5)
+            minmjd = max(minmjd, date_to_mjd(transient.disc_date) - 30)
+    ax.x_range = Range1d(minmjd, x_end)
+    ax.extra_x_ranges = {"dateax": Range1d(minmjd, x_end)}
+
+    # A series can consist entirely of upper limits (#1060).
+    visible_mags = visible_mags[np.isfinite(visible_mags)]
+    faint = np.append(visible_mags, upperlimmag + ULIM_ARROW_MAG)
+    if not len(faint):
+        return django.http.HttpResponse('')
+    bright = np.min(visible_mags) if len(visible_mags) else np.min(upperlimmag)
+    ax.y_range = Range1d(np.max(faint) + 0.25, bright - 0.5)
     ax.add_layout(LinearAxis(x_range_name="dateax"), 'above')
 
     ax.plot_height = 400 + legend_height
@@ -1779,14 +1750,12 @@ def lightcurveplot_detail(request, transient_id, salt2=False, bazin=False):
         ax.add_layout(LinearAxis(y_range_name="Abs. Mag", axis_label="Abs. Mag"), 'right')
 
     if salt2:
-        # Stored SALT3 fit (#315): no sncosmo call in the request.
-        series = []
-        count = 0
-        bandunq, idx = np.unique(band, return_index=True)
-        for bn, bc, inn in zip(band_name[idx], disp_color[idx], instrument_name[idx]):
-            color = band_display_color(bn, bc, fallback_index=count)
-            count += 1
-            series.append(('Band: %s - %s' % (inn, bn), color))
+        # The stored curves need only band names and colours. Rebuilding
+        # fit inputs here used to compare absent mag errors to floats (#1060).
+        series = [
+            (str(band_lookup[b]), band_display_color(band_lookup[b].name, band_lookup[b].disp_color))
+            for b in bandunq
+        ]
         _overlay_stored_salt_fit(ax, transient_id, series, today, flux_space=False, salt_run=salt_run,
                                  user=request.user)
 
@@ -1819,13 +1788,8 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
     if not phot_rows:
         return django.http.HttpResponse('')
 
-    #ax=figure()
-    mjd,salt2mjd,date,mag,magerr,magsys,flux,fluxerr,salt2flux,salt2fluxerr,\
-        zpsys,salt2band,band,bandstr,bandcolor,bandsym,data_quality = \
-        np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),\
-        np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),\
-        np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),\
-        np.array([]),np.array([])
+    mjd, date, magsys, flux, fluxerr = (np.array([]) for _ in range(5))
+    band, bandstr, bandcolor, bandsym, data_quality = (np.array([]) for _ in range(5))
     upperlimmjd,upperlimdate,upperlimmag,upperlimband,upperlimbandstr,upperlimbandcolor,upperlimmagsys = \
         np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),np.array([]),np.array([])
     limmjd = None
@@ -1841,14 +1805,13 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
                 
             mjd = np.append(mjd,[dbmjd])
             date = np.append(date,[utc_day(p.obs_date)])
-            mag = np.append(mag,[p.mag])
             if p.mag_sys is None: magsys = np.append(magsys,['None'])
-            else: magsys = np.append(magsys,[p.mag_sys])
+            else: magsys = np.append(magsys,[p.mag_sys.name])
 
             data_quality = np.append(data_quality, [_phot_data_quality_label(p)])
             flagged.append(_phot_flagged(p))
 
-            if not p.flux or not p.flux_err:
+            if p.mag is not None and (not p.flux or not p.flux_err):
                 flux_single = 10**(-0.4*(p.mag-27.5))
                 flux = np.append(flux,flux_single)
                 if p.mag_err: mag_err = p.mag_err
@@ -1856,9 +1819,7 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
                 fluxerr = np.append(fluxerr,flux_single*mag_err*0.4*np.log(10))
             else:
                 flux = np.append(flux,p.flux)
-                fluxerr = np.append(fluxerr,p.flux_err)
-            if p.mag_err: magerr = np.append(magerr,p.mag_err)
-            else: magerr = np.append(magerr,0)
+                fluxerr = np.append(fluxerr,p.flux_err or 0.0)
             bandstr = np.append(bandstr,str(p.band))
             inst_name = p.band.instrument.name if p.band.instrument_id else None
             bandcolor = np.append(
@@ -1873,38 +1834,9 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
             else:
                 bandsym = np.append(bandsym, str(sym))
             band = np.append(band,p.band)
-            if salt2:
-                if str(p.band) in bandpassdict.keys():
-                    if p.mag_err: mag_err = p.mag_err
-                    else: mag_err = 0.02
-                    flux_single = 10**(-0.4*(p.mag-27.5))
-                    salt2mjd = np.append(salt2mjd,[dbmjd])
-                    salt2flux = np.append(salt2flux,flux_single)
-                    salt2fluxerr = np.append(salt2fluxerr,flux_single*mag_err*0.4*np.log(10))
-                    salt2band = np.append(salt2band,bandpassdict[str(p.band)])
-                    if 'bessell' in bandpassdict[str(p.band)]: zpsys = np.append(zpsys,'Vega')
-                    else: zpsys = np.append(zpsys,'AB')
-                
-        elif p.flux and p.flux_zero_point and p.flux + 3*p.flux_err > 0:
-            upperlimmjd = np.append(upperlimmjd,[dbmjd])
-            upperlimdate = np.append(upperlimdate,[utc_day(p.obs_date)])
-            upperlimmag = np.append(upperlimmag,[-2.5*np.log10(p.flux + 3*p.flux_err) + p.flux_zero_point])
-            upperlimbandstr = np.append(upperlimbandstr,str(p.band))
-            upperlimband = np.append(upperlimband,p.band)
-            if p.mag_sys is None: upperlimmagsys = np.append(upperlimmagsys,'None')
-            else: upperlimmagsys = np.append(upperlimmagsys,p.mag_sys)
-            upperlimbandcolor = np.append(
-                upperlimbandcolor,
-                band_display_color(p.band.name, p.band.disp_color),
-            )
-            if salt2:
-                if str(p.band) in bandpassdict.keys():
-                    salt2mjd = np.append(salt2mjd,[dbmjd])
-                    salt2flux = np.append(salt2flux,p.flux)
-                    salt2fluxerr = np.append(salt2fluxerr,p.flux_err)
-                    salt2band = np.append(salt2band,bandpassdict[str(p.band)])
-                    if 'bessell' in bandpassdict[str(p.band)]: zpsys = np.append(zpsys,'Vega')
-                    else: zpsys = np.append(zpsys,'AB')
+
+    if not len(mjd):
+        return django.http.HttpResponse('')
 
     if transient.non_detect_limit and transient.non_detect_band:
         upperlimmjd = np.append(upperlimmjd,[date_to_mjd(transient.non_detect_date)])
@@ -1967,9 +1899,8 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
                 plotmethod = getattr(ax, 'triangle')
         else:
             plotmethod = getattr(ax, 'triangle')
-        if bsym != 'asterisk': size=7
-        else: size=20
-            
+        size = 20 if symbol == "asterisk" else 7
+
         def _flux_source(sel):
             n = int(sel.sum())
             return ColumnDataSource(data=dict(x=mjd[sel].tolist(),
