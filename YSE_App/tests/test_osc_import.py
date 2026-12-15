@@ -1060,3 +1060,25 @@ class OriginTests(SimpleTestCase):
         from YSE_App.forms import SpectrumUploadForm
 
         self.assertTrue({'GMOS', 'GMOS-N', 'GMOS-S'}.issubset(SpectrumUploadForm.spec_instruments))
+
+    def test_published_setup_exceptions(self):
+        data = {'sources': [{'alias': '1', 'bibcode': '2011ApJ...731L..11N'},
+                            {'alias': '2', 'bibcode': '2013A&A...555A.142I'},
+                            {'alias': '3', 'bibcode': '2017ApJ...850...89G'}],
+                'photometry': [dict(telescope='Gemini-S', instrument='GPC1', time=55142.31,
+                                    magnitude=20, source=s, band=b) for s, b in [('1', 'g'), ('2', 'g'), ('1', 'z')]],
+                'spectra': [dict(instrument='ESO-NTT - EMMI', source=s, time=t, filename=f,
+                                 data=[[4000, 1], [4100, 2]]) for s, t, f in [
+                    ('2', 55302, 'x_20100414.ascii'), ('2', 55604, 'x_20110211.ascii'),
+                    ('1', 55302, 'x_20100414.ascii'), ('2', 55604, 'other.ascii')]]}
+        data['spectra'].append(dict(telescope='Clay_Mag_2', instrument='LDSS3-Two', filename='x_CLA_LD_01.fits',
+                                    source='3', time=54000, data=[[4000, 1], [4100, 2]]))
+        plan = osc.parse_entry('Synthetic', data)
+        self.assertEqual(instruments.census([('Synthetic', data)]), Counter({
+            ('photometry', 'Gemini South', 'GMOS-S'): 1, ('photometry', 'Gemini-S', 'GPC1'): 2,
+            ('spectra', 'ESO-NTT', 'EFOSC2-NTT'): 2, ('spectra', 'ESO-NTT', 'Unknown'): 2,
+            ('spectra', 'Clay_Mag_2', 'LDSS3-Two'): 1}))
+        self.assertEqual(plan['spectra'][0]['mjd'], 55302)
+        self.assertTrue(plan['spectra'][0]['info']['extra']['yse_origin']['review'])
+        self.assertFalse(plan['spectra'][1]['info']['extra']['yse_origin']['review'])
+        self.assertFalse(any('conflicting CSP filename' in w for w in plan['warnings']))
