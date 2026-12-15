@@ -7,7 +7,7 @@ own read rules give the same viewer, for queries written many different ways,
 and check that statements the layer cannot check are refused. Service readers
 are not rewritten.
 
-Synthetic users, groups and transients only.
+All users, names, addresses and data here are synthetic.
 """
 
 import csv
@@ -162,6 +162,20 @@ class SameAnswerAsTheApplicationTests(_Fixture):
         self.assertEqual(scalar(
             "SELECT COUNT(*) FROM YSE_App_transientphotometry p WHERE p.transient_id IN "
             "(SELECT id FROM YSE_App_transient WHERE name = '%s')" % hidden, self.member), 0)
+
+    def test_ordered_member_query_filters_transients_without_a_self_join(self):
+        from YSE_App.services.explorer_scope_rows import ViewerRows, row_rules
+
+        table = Transient._meta.db_table
+        scoped = ViewerRows(self.member).table_sql(row_rules()[table.lower()])
+        self.assertEqual(scoped.count("FROM `%s`" % table), 1)
+        sql = ("SELECT t.id AS transient_id, t.name AS label, t.best_spectrum_id "
+               "FROM YSE_App_transient t WHERE t.name LIKE 'xsc%' ORDER BY t.name")
+        rows = run(sql, self.member)
+        listed = self.listed_names(self.member)
+        expected = sorted((t.name, t.pk) for t in self.dataset.transients if t.name in listed)
+        self.assertEqual([(name, pk) for pk, name, _ in rows], expected)
+        self.assertIn((self.mixed.pk, self.mixed.name, None), rows)
 
     def test_spectra_and_best_spectrum(self):
         visible = TransientSpectrum.objects.filter(transient__name__startswith=PREFIX)
