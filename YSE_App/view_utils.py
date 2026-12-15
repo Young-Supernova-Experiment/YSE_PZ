@@ -2393,7 +2393,7 @@ def spectrumplotsingle(request, transient_id, spec_id):
     ax.title.text = "%s, %s, %s, Phase: %s, DQ: %s"%(transient.name,utc_day(spectrum.obs_date),spectrum.instrument,spectrum.spec_phase,','.join([d.name for d in spectrum.data_quality.all()]))
     ax.xaxis.axis_label = r'Wavelength (Angstrom)'
     ax.yaxis.axis_label = 'Flux'
-    g = file_html(column(ax, *panels) if panels else ax,CDN,"my plot")
+    g = file_html(ax,CDN,"my plot")
 
     return HttpResponse(g.replace('width: 90%','width: 100%'))
 
