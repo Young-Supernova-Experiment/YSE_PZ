@@ -16,12 +16,12 @@ CSP = {
 }
 FILENAME = re.compile(r'(?<![a-z0-9])(' + '|'.join(CSP) + r')(?![a-z0-9])')
 FACILITIES = {
-    'lco': 'LCOGT 1m', 'coper': '1.82m Copernico', 'mag': 'Magellan Baade',
-    'mdm': 'MDM 2.4m', 'lotis': 'Super-LOTIS',
+    'lco': 'LCOGT 1m', 'coper': '1.82m Copernico', 'mag': 'Magellan-Baade',
+    'mdm': 'MDM-2.4', 'lotis': 'Super-LOTIS',
 }
 OPTICAL = ('Swope', 'SITe3')
-INFRARED = ('LCO-duPont', 'WIRC')
-OGLE = ('Warsaw 1.3m', 'OGLE-IV')
+INFRARED = ('du Pont', 'WIRC')
+OGLE = ('1.3 m OGLE Warsaw Telescope', 'OGLE-IV Cam')
 
 # Inclusive year/month bounds. Include commissioning, even before routine science.
 WINDOWS = {
