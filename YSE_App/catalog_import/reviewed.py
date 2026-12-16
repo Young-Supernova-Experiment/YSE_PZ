@@ -1,5 +1,8 @@
 """Reviewed OSC exceptions. Keep submitted labels in the observation metadata."""
 import datetime
+import functools
+import json
+from pathlib import Path
 import re
 
 from . import osc
@@ -109,3 +112,21 @@ def normalize(point, t, i, sources, record, dates):
         point['band'] = 'clear'
     if 'Transient Name Server' in sources:
         discovery_band(point, record, dates if sources == {'Transient Name Server', 'Latest Supernovae'} else [])
+
+
+@functools.lru_cache(maxsize=1)
+def _snls_log():
+    with Path(__file__).with_name('snls_exposures.json').open() as f:
+        return json.load(f)
+
+
+def snls_epoch(name, filename, papers):
+    """Balland et al. Table 1, cross-checked against ESO raw FORS sequences."""
+    if papers != {'2009A&A...507...85B'}:
+        return
+    row = _snls_log().get(filename)
+    if not row or row['entry'] != name:
+        return
+    start = row['first_start_mjd']
+    end = row['last_start_mjd'] + row['last_seconds'] / 86400.0
+    return (start + end) / 2, row

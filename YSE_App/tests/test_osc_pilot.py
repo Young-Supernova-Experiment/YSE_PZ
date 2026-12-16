@@ -263,8 +263,28 @@ class ReviewDecisionsTests(SimpleTestCase):
                                 dict(time=56960, magnitude=16, telescope='LCO', source='4', band='V')]}
         a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
         self.assertEqual(a['source_aliases'], ('1', '2'))
-        self.assertEqual(a['preferred_reference'], '2012MNRAS.425.1789S')
-        meta = b['points'][0]['info']['extra']['yse_reduction']
-        self.assertEqual((meta['role'], meta['matches']), ('alternate', 0))
+        self.assertEqual(a['preferred_reference'], '2019MNRAS.490.3882S')
+        self.assertIsNone(phot.reduction(b['points'][0]['info']['extra']))
         self.assertIsNone(phot.reduction(b['points'][1]['info']['extra']))
         self.assertEqual((c['telescope'], c['instrument']), ('LCOGT 1m', 'CCD Camera'))
+
+        entry['photometry'][1]['time'] = 56500.01
+        entry['photometry'][1]['magnitude'] = 16.04
+        a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
+        self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in (a, b)],
+                         ['alternate', 'preferred'])
+        self.assertEqual(a['points'][0]['info']['extra']['yse_reduction']['preferred_reference'],
+                         '2015MNRAS.452.4307P')
+
+    def test_archive_midpoint(self):
+        from unittest.mock import patch
+        row = dict(entry='Example', first_start_mjd=53000.99, last_start_mjd=53001.01, last_seconds=600)
+        raw = dict(source='1', filename='example.dat', data=[[4100, 1]])
+        entry = dict(sources=[dict(alias='1', bibcode='2009A&A...507...85B')], spectra=[raw])
+        with patch('YSE_App.catalog_import.reviewed._snls_log', return_value={'example.dat': row}):
+            spec = osc.parse_entry('Example', entry)['spectra'][0]
+            self.assertAlmostEqual(spec['mjd'], 53001 + 300/86400)
+            self.assertFalse(spec['info']['time_missing'])
+            self.assertFalse(osc.parse_entry('Other', entry)['spectra'])
+            raw['time'] = 53002
+            self.assertEqual(osc.parse_entry('Example', entry)['spectra'][0]['mjd'], 53002)
