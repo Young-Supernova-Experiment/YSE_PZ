@@ -130,6 +130,23 @@ class OSCParserTests(SimpleTestCase):
     def setUp(self):
         self.plan = osc.parse_entry(NAME, entry())
 
+    def test_historical_citations_are_order_independent(self):
+        for (name, alias), (keep, discard) in osc._HISTORICAL_CITATIONS.items():
+            sources = [{'alias': alias, 'bibcode': keep},
+                       {'alias': alias, 'name' if discard.startswith('Discorso') else 'bibcode': discard}]
+            for rows in (sources, sources[::-1]):
+                plan = osc.parse_entry(name, {'sources': rows})
+                self.assertEqual([s['bibcode'] for s in plan['sources']], [keep])
+                self.assertTrue(any('Resolved OSC' in w for w in plan['warnings']))
+
+    def test_changed_or_unrecognized_source_collision_requires_review(self):
+        a = {'alias': '4', 'bibcode': '1996ApJ...459..438S'}
+        b = {'alias': '4', 'bibcode': 'another paper'}
+        for name in ('SN1006A', NAME):
+            with self.assertRaisesRegex(ValueError, 'Conflicting OSC source alias'):
+                osc.parse_entry(name, {'sources': [a, b]})
+        self.assertEqual(len(osc.parse_entry(NAME, {'sources': [a, a]})['sources']), 1)
+
     def test_transient_fields(self):
         t = self.plan['transient']
         self.assertEqual(t['name'], '2099zz')
@@ -156,7 +173,7 @@ class OSCParserTests(SimpleTestCase):
         self.assertEqual(error['extra'], {'extra': 'dec'})
         self.assertEqual(len(self.plan['sources']), 3)
         self.assertEqual(self.plan['warnings'], [
-            'spectrum 0 (sn2099zz-20990106.flm): 1 non-numeric pixels dropped',
+            'spectrum 0 (sn2099zz-20990106.flm): 1 non-numeric fluxes stored as NaN',
             'spectrum 1 (no filename): no time; discovery/peak date used',
         ])
 
@@ -203,7 +220,7 @@ class OSCParserTests(SimpleTestCase):
 
     def test_spectra(self):
         first, second = self.plan['spectra']
-        self.assertEqual([round(w, 3) for w, f, e in first['pixels']], [4000.0, 4005.0])
+        self.assertEqual([round(w, 3) for w, f, e in first['pixels']], [4000.0, 4005.0, 4010.0])
         self.assertEqual(sorted(first['quality_flags']), ['DEREDSHIFTED', 'NOT_FLUX_CALIBRATED'])
         self.assertEqual(first['info']['exclude'], {'above': '9000'})
         # No time: the discovery date stands in, flagged.
@@ -345,7 +362,7 @@ class InstrumentRulesTests(SimpleTestCase):
             ('Pan-STARRS2', ''): ('PS2', 'GPC2'), ('Catalina Schmidt', ''): ('CSS', 'CSS'),
             ('GAIA', 'Astrometric'): ('Gaia', 'Gaia'), ('kait2', ''): ('KAIT', 'KAIT2'),
             ('kait4', ''): ('KAIT', 'KAIT4'), ('P48', ''): ('P48', 'P48'), ('p48', ''): ('P48', 'P48'),
-            ('PTF48', ''): ('P48', 'PTF'), ('PAIRITEL', ''): ('PAIRITEL', '2MASS'),
+            ('PTF48', ''): ('P48', 'CFH12k'), ('PAIRITEL', ''): ('PAIRITEL', '2MASS'),
             ('nickel2', ''): ('Nickel', 'Nickel2'), ('Hubble', 'ACS'): ('HST', 'ACS'),
             # 2026-11-25: CfA, FLWO, MDM and Mt. Laguna strings
             ('CfA3_KEP', ''): ('1.2-m FLWO', 'KeplerCam'), ('', 'CfA3_KEP'): ('1.2-m FLWO', 'KeplerCam'),
@@ -490,7 +507,7 @@ class OSCWriterTests(TestCase):
         self.assertFalse(TransientSpecData.objects.filter(spectrum__in=spectra).exists())
         first = spectra.get(catalog_info__filename='sn2099zz-20990106.flm')
         w, f, e = spectrum_arrays.arrays_for([first.id])[first.id]
-        self.assertEqual(list(w), [4000.0, 4005.0])
+        self.assertEqual(list(w), [4000.0, 4005.0, 4010.0])
         self.assertIsNone(e)
         self.assertTrue(first.quality_mask & int(SpecFlag.DEREDSHIFTED))
         self.assertTrue(first.quality_mask & int(SpecFlag.WAVELENGTH_MEDIUM_UNKNOWN))
@@ -620,6 +637,12 @@ class OSCWriterTests(TestCase):
         self.assertEqual(resolver.resolve(None, 'Nowhere 1m - NoCam'), self.nocam)
         self.assertEqual(resolver.resolve('Elsewhere', 'Nothing'), self.unknown)
 
+    def test_generic_gmos_ignores_legacy_site_alias(self):
+        audit = audit_fields(self.user)
+        camera = Instrument.objects.create(name='GMOS', telescope=self.telescope, **audit)
+        CatalogInstrumentAlias.objects.create(telescope='Gemini', instrument='GMOS', yse_instrument=camera, **audit)
+        self.assertEqual(instruments.InstrumentResolver().resolve('Gemini', 'GMOS'), self.unknown)
+
     def test_sanchez_with_one_stored_spelling(self):
         # Simulate a database that retains only one of the two alias strings.
         for stored in ('Sanchez', 'Sánchez'):
@@ -726,6 +749,25 @@ class OSCTNSCheckTests(TestCase):
         Writer(self.user).apply_entry(osc.parse_entry('EX99abc', data))
         self.transient = Transient.objects.get(name='EX99abc')
         self.reply = {'objname': '2099aaa', 'radeg': 150.0001, 'decdeg': -30.5001, 'object_type': {'name': 'SN Ia'}}
+
+    def test_fiber_position_never_used_for_cone_or_import_match(self):
+        from YSE_App.catalog_import import positions
+        from YSE_App.catalog_import.osc_writer import match_transient
+
+        current = CatalogEntry.objects.get()
+        plan = osc.parse_entry('OtherSynthetic', entry(alias=[]))
+        plan['transient'].update(ra=self.transient.ra, dec=self.transient.dec, iau_names=[], aliases=[])
+        self.assertEqual(match_transient(plan)[0], self.transient)
+        plan['extra'] = {'yse_position': {'approximate': True, 'note': 'fiber',
+                                          'ra': self.transient.ra, 'dec': self.transient.dec}}
+        self.assertIsNone(match_transient(plan)[0])
+        current.extra = plan['extra']
+        current.save(update_fields=['extra'])
+        self.assertEqual(positions.position_note(self.transient), 'fiber')
+        plan['extra'] = None
+        self.assertIsNone(match_transient(plan)[0])
+        self.assertIsNone(osc_tns._lookup(current, None, None)[0])
+        self.assertIsNone(osc_tns._lookup_bulk(current, tns_public.PublicObjects([]))[0])
 
     def test_cone_search_hit_renames_and_takes_tns_values(self):
         client = FakeTNS({'2099aaa': self.reply}, cone=['2099aaa'])
@@ -898,7 +940,7 @@ class ReportSummaryTests(SimpleTestCase):
         self.assertEqual(summary['photometry_decisions']['superseded_existing'], 1)
         self.assertEqual(summary['host'], {'discrepant': 1})
         self.assertEqual(summary['unknown_instruments'], {'Nowhere 1m / NoCam': 1})
-        self.assertEqual(summary['warnings']['non-numeric pixels dropped'], 1)
+        self.assertEqual(summary['warnings']['non-numeric fluxes stored as NaN'], 1)
         out_dir = tempfile.mkdtemp()
         counts = report.write_review_files(lines, out_dir)
         self.assertEqual(counts, {'review_duplicates.csv': 1, 'host_discrepancies.csv': 1, 'failures.csv': 1,
@@ -965,3 +1007,114 @@ class ReportSummaryTests(SimpleTestCase):
         call_command('osc_report_summary', self._report(), stdout=out)
         self.assertIn('entries: 1', out.getvalue())
         self.assertIn('superseded_existing', out.getvalue())
+
+
+class OriginTests(SimpleTestCase):
+    def test_sites_and_spellings(self):
+        for dec, tel, camera in [
+                ('+40:00:01', 'Gemini North', 'GMOS-N'), ('-40:00:01', 'Gemini South', 'GMOS-S'),
+                ('40', 'Gemini', 'GMOS'), ('-40', 'Gemini', 'GMOS'), ('91', 'Gemini', 'GMOS'),
+                ('unknown', 'Gemini', 'GMOS')]:
+            data = {'dec': [{'value': dec}], 'photometry': [
+                dict(telescope='Gemini', instrument='GMOS', time=57000, magnitude=19),
+                dict(instrument='Gemini-N - GMOS', time=57001, magnitude=19),
+                dict(telescope='P60', instrument='SEDM', time=59000, magnitude=19),
+                dict(instrument='P60 - SED-Machine', time=59001, magnitude=19)]}
+            groups = osc.parse_entry('Synthetic', data)['photometry_sets']
+            expected = Counter([('photometry', tel, camera), ('photometry', 'Gemini North', 'GMOS-N'),
+                                ('photometry', 'P60', 'SED-Machine'), ('photometry', 'P60', 'SED-Machine')])
+            self.assertEqual(instruments.census([('Synthetic', data)]), expected)
+            self.assertEqual(Counter(('photometry', g['telescope'], g['instrument'])
+                                     for g in groups for p in g['points']), expected)
+
+    def test_spectrum_evidence(self):
+        data = {'sources': [{'alias': str(i), 'bibcode': b} for i, b in enumerate(
+            ('2017ApJ...850...89G', '2013ApJ...773...53F', '1975ApJ...200..574K'), 1)]}
+        rows = [
+            ('1', '', '', 'x_DUP_WF_1', 54000, 'LCO-duPont', 'WFCCD'),
+            ('1', 'ESO-NTT', '', 'x_ntt_em.fits', 54000, 'ESO-NTT', 'EMMI'),
+            ('1', '', '', 'DUP_WF/xNTT_EMX', 54000, None, None),
+            ('1', 'Other', 'CCD', 'x_DUP_WF', 54000, 'Other', 'CCD'),
+            ('1', '', '', 'DUP_WF_NTT_EM', 54000, None, None),
+            ('2', 'CLA', 'LD', '', 54000, 'Magellan-Clay', 'LDSS'),
+            ('2', '', '', 'x_DUP_WF', 54000, None, None),
+            ('3', '', 'P200 - DBSP', 'x-hale.flm', 41500, 'P200', 'Multichannel Spectrometer'),
+            ('1', '', 'P200 - DBSP', 'x-hale.flm', 41500, 'P200', 'Unknown'),
+            ('1', 'P200', 'DBSP', '', [41500, 55000], 'P200', 'Unknown'),
+            ('1', 'P200', 'DBSP', '', 55000, 'P200', 'DBSP'),
+            ('1', 'NTT', 'EMMI', '', 56000, 'ESO-NTT', 'Unknown')]
+        data['spectra'] = [dict(source=s, telescope=t, instrument=i, filename=f, time=m,
+                                data=[[4000, 1], [4100, 2]]) for s, t, i, f, m, *_ in rows]
+        plan = osc.parse_entry('Synthetic', data)
+        self.assertEqual([(r['telescope'], r['instrument']) for r in plan['spectra']],
+                         [(t, i) for *_, t, i in rows])
+        self.assertEqual(instruments.census([('Synthetic', data)]),
+                         Counter(('spectra', t or '', i or '') for *_, t, i in rows))
+        self.assertFalse(plan['spectra'][7]['info']['extra']['yse_origin']['review'])
+        for index in (3, 4, 8, 9, 11):
+            self.assertTrue(plan['spectra'][index]['info']['extra']['yse_origin']['review'])
+        self.assertEqual(plan['spectra'][7]['info']['instrument'], 'P200 - DBSP')
+
+    def test_publication_scope(self):
+        data = {'sources': [{'alias': '1', 'bibcode': '2010AJ....139..519C'},
+                            {'alias': '2', 'bibcode': '2018arXiv180400025B'}],
+                'photometry': [dict(time=53300, source='1', observatory='LCO', band=b, magnitude=20)
+                               for b in ('B', 'J', 'R')]}
+        for s in ('2', '1,2'):
+            data['photometry'].append(dict(time=57300, source=s, telescope='LCO', magnitude=20))
+        data['photometry'].append(dict(time=53300, source='1', telescope='By eye', magnitude=20))
+        self.assertEqual([(g['telescope'], g['instrument']) for g in osc.parse_entry('Synthetic', data)['photometry_sets']],
+                         [('Swope', 'SITe3'), ('du Pont', 'WIRC'), (None, None),
+                          ('LCOGT 1m', 'Unknown'), ('LCO', None), ('By eye', None)])
+
+    def test_existing_publication_targets(self):
+        data = {'sources': [{'alias': '1', 'name': 'OGLE-IV Transient Detection System'},
+                            {'alias': '2', 'bibcode': '2018arXiv180400025B'}],
+                'photometry': [dict(time=57300, source='1', band='I', magnitude=20),
+                               dict(time=57300, source='2', telescope='Mag', magnitude=20),
+                               dict(time=57300, source='2', telescope='MDM', magnitude=20)]}
+        expected = [('1.3 m OGLE Warsaw Telescope', 'OGLE-IV Cam'),
+                    ('Magellan-Baade', 'Unknown'), ('MDM-2.4', 'Unknown')]
+        self.assertEqual(instruments.census([('Synthetic', data)]),
+                         Counter(('photometry', t, i) for t, i in expected))
+        rules = instruments.Rules.load()
+        self.assertEqual([rules.rule_target(*pair)[:2] for pair in expected], expected)
+
+    def test_explicit_gmos_sites(self):
+        data = {'spectra': [dict(telescope=t, instrument=i, time=57000, data=[[4000, 1], [4100, 2]])
+                            for t, i in [('Gemini North', 'GMOS'), ('Gemini', 'GMOS-N'),
+                                         ('GeminiSouth', 'GMOSImaging'), ('Gemini-S', 'GMOS-N'),
+                                         ('Gemini', 'GMOS')]]}
+        expected = [('Gemini North', 'GMOS-N'), ('Gemini North', 'GMOS-N'), ('Gemini South', 'GMOS-S'),
+                    (None, None), ('Gemini', 'GMOS')]
+        spectra = osc.parse_entry('Synthetic', data)['spectra']
+        self.assertEqual([(s['telescope'], s['instrument']) for s in spectra], expected)
+        self.assertEqual(spectra[0]['info']['instrument'], 'GMOS')
+        self.assertTrue(spectra[3]['info']['extra']['yse_origin']['review'])
+
+    def test_gmos_upload_choices(self):
+        from YSE_App.forms import SpectrumUploadForm
+
+        self.assertTrue({'GMOS', 'GMOS-N', 'GMOS-S'}.issubset(SpectrumUploadForm.spec_instruments))
+
+    def test_published_setup_exceptions(self):
+        data = {'sources': [{'alias': '1', 'bibcode': '2011ApJ...731L..11N'},
+                            {'alias': '2', 'bibcode': '2013A&A...555A.142I'},
+                            {'alias': '3', 'bibcode': '2017ApJ...850...89G'}],
+                'photometry': [dict(telescope='Gemini-S', instrument='GPC1', time=55142.31,
+                                    magnitude=20, source=s, band=b) for s, b in [('1', 'g'), ('2', 'g'), ('1', 'z')]],
+                'spectra': [dict(instrument='ESO-NTT - EMMI', source=s, time=t, filename=f,
+                                 data=[[4000, 1], [4100, 2]]) for s, t, f in [
+                    ('2', 55302, 'x_20100414.ascii'), ('2', 55604, 'x_20110211.ascii'),
+                    ('1', 55302, 'x_20100414.ascii'), ('2', 55604, 'other.ascii')]]}
+        data['spectra'].append(dict(telescope='Clay_Mag_2', instrument='LDSS3-Two', filename='x_CLA_LD_01.fits',
+                                    source='3', time=54000, data=[[4000, 1], [4100, 2]]))
+        plan = osc.parse_entry('Synthetic', data)
+        self.assertEqual(instruments.census([('Synthetic', data)]), Counter({
+            ('photometry', 'Gemini South', 'GMOS-S'): 1, ('photometry', 'Gemini-S', 'GPC1'): 2,
+            ('spectra', 'ESO-NTT', 'EFOSC2-NTT'): 2, ('spectra', 'ESO-NTT', 'Unknown'): 2,
+            ('spectra', 'Clay_Mag_2', 'LDSS3-Two'): 1}))
+        self.assertEqual(plan['spectra'][0]['mjd'], 55302)
+        self.assertTrue(plan['spectra'][0]['info']['extra']['yse_origin']['review'])
+        self.assertFalse(plan['spectra'][1]['info']['extra']['yse_origin']['review'])
+        self.assertFalse(any('conflicting CSP filename' in w for w in plan['warnings']))

@@ -1907,6 +1907,8 @@ def transient_detail(request, slug):
         from django.utils import timezone
 
         transient_obj = transient_matches[0]
+        from YSE_App.catalog_import.positions import position_note
+        transient_obj.osc_position_note = position_note(transient_obj)
         transient_id = transient_obj.id
         from YSE_App.services.comments import transient_comment_queryset
 

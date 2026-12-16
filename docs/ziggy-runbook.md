@@ -3875,6 +3875,18 @@ Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and work
 
 ## 6 · Changelog
 
+* 2026-12-15 v140, **OSC observation review** (#1147–#1152). Before the next OSC import, repeat the equipment census and use the same --tns-filters "$TNS_FILE" supplement for preview and write. Review existing entries separately. No migration.
+
+* 2026-12-15 v139, **OSC SDSS releases and fiber coordinates** (#1142, #1143). No deployment action. Before importing, review position supplements and confirm alternate flags with /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md.
+
+* 2026-12-15 v138, **OSC observing logs** (#1140). No deployment action. Review the reported EFOSC2 epoch discrepancy before ingestion. Original timestamps are preserved.
+
+* 2026-12-15 v137, **OSC GMOS site names** (#1138). No deployment action. Before loading, review the existing northern GMOS record for an in-place rename to GMOS-N to avoid splitting its history. Recompute the alias plan.
+
+* 2026-12-14 v136, **OSC target names** (#1136). No deployment action. Recheck the census for existing Warsaw and du Pont cameras before loading aliases.
+
+* 2026-12-14 v135, **OSC instrument evidence** (#1129–#1133). No deployment action. Before another import, review the revised alias census and operating-date warnings in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md. Existing imports are unchanged.
+
 * 2026-12-14 v134, **OSC camera identities** (#1122–#1124, #1126). No deployment action. Repeat the instrument census and check duplicate targets before the next OSC load as described in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md.
 * 2026-12-14 v133, **OSC pilot** (#1102–#1114). Nothing to run at deployment. Before further OSC imports, review the new instrument plan, positions and pilot checks in /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md. No automatic re-import.
 

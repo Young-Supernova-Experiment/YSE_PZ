@@ -76,6 +76,8 @@ class PublicObjects:
                 'decdeg': _degrees(row.get('declination', row.get('dec', '')), False),
                 'object_type': {'name': (row.get('type') or '').strip() or None},
                 'discoverydate': (row.get('discoverydate') or '').strip(),
+                'filter': (row.get('filter') or '').strip(),
+                'discoverymag': (row.get('discoverymag') or '').strip(),
                 'redshift': (row.get('redshift') or '').strip(),
                 'internal_names': (row.get('internal_names') or '').strip(),
             }

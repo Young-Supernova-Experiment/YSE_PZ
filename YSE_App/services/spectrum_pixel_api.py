@@ -59,7 +59,8 @@ def _pixel(rows_model, spectrum, modified_date, index, wave, flux, err):
         e = float(err[index])
     return rows_model(
         id=pseudo_pixel_id(spectrum.pk, index), spectrum=spectrum,
-        wavelength=float(wave[index]), flux=float(flux[index]), flux_err=e, wavelength_err=None, pixel_mask=0,
+        wavelength=float(wave[index]), flux=float(flux[index]) if np.isfinite(flux[index]) else None,
+        flux_err=e, wavelength_err=None, pixel_mask=0,
         created_by_id=spectrum.created_by_id, modified_by_id=spectrum.modified_by_id,
         created_date=spectrum.created_date, modified_date=modified_date,
     )

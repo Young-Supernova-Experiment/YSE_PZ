@@ -41,6 +41,7 @@ class Command(BaseCommand):
     help = 'Import Open Supernova Catalog entries (dry run unless --apply).'
 
     def add_arguments(self, parser):
+        parser.add_argument('--tns-filters', help='TNS public objects file for matching unbanded discovery magnitudes.')
         parser.add_argument('--positions', help='Reviewed JSON of supplemental positions for unlocated OSC entries.')
         parser.add_argument('paths', nargs='*', help='Entry files (.json, .json.gz) or directories of them.')
         parser.add_argument('--fetch', nargs='+', default=[], metavar='NAME',
@@ -87,6 +88,8 @@ class Command(BaseCommand):
             guard.check(opts, opts['apply'], self.stdout)
         if opts['revert']:
             return self._revert(opts)
+        from YSE_App.catalog_import import tns_public
+        tns = tns_public.PublicObjects.load(opts['tns_filters']) if opts.get('tns_filters') else None
         supplements = positions.read(opts['positions']) if opts['positions'] else {}
         self.apply = opts['apply']
         sources = [(path, None) for path in opts['paths']]
@@ -133,7 +136,7 @@ class Command(BaseCommand):
                             report.write(json.dumps({'entry': name, 'excluded': pattern, 'counts': {}}) + '\n')
                         continue
                     try:
-                        plan = osc.parse_entry(name, entry, origin=origin)
+                        plan = osc.parse_entry(name, entry, origin=origin, tns=tns)
                         positions.supplement(plan, supplements)
                     except Exception as exc:  # noqa: BLE001 - a malformed entry must not stop the run
                         self._failed(key, origin, 'parse', repr(exc))

@@ -8,6 +8,10 @@ format is the Open Astronomy Catalog schema, <https://github.com/astrocatalogs/s
 Code: `YSE_App/catalog_import/` (`osc.py` parser, `osc_writer.py` database writer,
 `osc_fetch.py` file finder), `YSE_App/models/catalog_models.py`, `manage.py import_osc`.
 
+## Historical source numbers
+
+The original OSC inputs at https://github.com/astrocatalogs/sne-internal/tree/e5ea1d31ccd2337474e95441ebca2fd1efc77242 identify source 2 as the discovery-date reference for SN185A and SN393A and the visual photometry reference for SN1006A and SN1604A. The combined catalog renumbered these sources and reused the numbers. The parser resolves these four pairs before matching and writing. A changed pair or an unfamiliar collision raises an error for review.
+
 ## Where each part of an entry goes
 
 The OSC keeps every value with its sources (several redshifts, types, host names, ...). YSE
@@ -72,6 +76,31 @@ changed by hand. An entry is imported in steps:
 - at 20 Mpc or closer a new transient gets the OSC host (an existing host within 3 arcsec, else a
   new one); for an existing transient a host more than 10 arcsec from the OSC's (or with another
   name) is flagged `discrepant` in `CatalogEntry.host_check`, never changed.
+
+**Instrument evidence** (#1129–#1133). Before alias lookup, the census and parser use
+/data/yse_pz/YSE_PZ_experimental/YSE_App/catalog_import/provenance.py. Exact targets take precedence
+over existing aliases to other sites. Re-run the census and review new targets before loading.
+Raw fields remain on each observation. Inspect warnings and extra.yse_origin.review for conflicts.
+A review flag prevents a match from automatically replacing existing measurements. It does
+not block insertion of an unmatched observation or change previously imported data.
+
+- Use the observed date range, never a discovery fallback. The initial operating windows cover
+  DBSP, EMMI, P48 CFH12k and ZTF-Cam, and GMOS. Out-of-range cameras become Unknown.
+  The reviewed Hale multichannel attribution requires a matching paper, filename and date. See https://sites.astro.caltech.edu/research/coo/info/dbspUpgrade2011.pdf
+  and https://adsabs.harvard.edu/pdf/1975ApJ...200..574K
+- CSP short codes and filename tokens are scoped to their publications. Check the instrument table
+  at https://iopscience.iop.org/article/10.1088/0004-637X/773/1/53/pdf
+  and https://www.eso.org/sci/facilities/lasilla/instruments/efosc/History.html
+- Photometry uses the cited campaign, date and available band or observatory evidence for
+  CSP, OGLE-IV, PTF and the facilities in https://arxiv.org/pdf/1804.00025
+- P60 SEDM joins SED-Machine. Explicit Gemini sites win. Use GMOS-N at Gemini North, GMOS-S at Gemini South and GMOS when unspecified. Generic GMOS stays generic
+  at both boundaries and between them, going North above +40 degrees and South below
+  −40 degrees. See https://nsf-noirlab.gitlab.io/csdc/usngo/gmos-cookbook/
+
+The publication exceptions in #1140 require the cited paper and observing epochs.
+See the Gemini photometry table at https://iopscience.iop.org/article/10.1088/2041-8205/731/1/L11/pdf
+and the NTT spectroscopy log at https://wwwmpa.mpa-garching.mpg.de/mpa/publications/preprints/pp2012/MPA3235.pdf#page=29
+The NTT correction preserves the original MJD and flags the discrepant epoch.
 
 **Instruments** (#894, #1003). Every telescope/instrument string pair in the catalogue gets an
 alias row naming a YSE instrument, decided in this order:
@@ -523,6 +552,22 @@ Without `--tns-file`, `osc_tns_check` asks the TNS API one object at a time, one
 Other `import_osc` options: `--limit N`, `--no-spectra`, `--no-tns`, `--match-radius`,
 `--phot-tolerance`, `--spec-tolerance`, `--status`.
 
+## Reviewed SDSS data (#1142, #1143)
+
+For matching OSC SDSS rows with the same MJD, case-sensitive filter, band set and magnitude
+system, the Sako release supersedes the earlier Holtzman or Dilday measurement. This includes
+limits and changes between detections and limits. Only a unique pair with the reviewed references
+qualifies. Keep both observations. The earlier row has the alternate reduction flag and is omitted
+from normal plots and photometry statistics. The detailed table and download include both.
+
+An SDSS spectrum identified by plate, MJD and fiber can take a reviewed position from PLUG_RA
+and PLUG_DEC in its matching FITS header. Use the fiber_position helper in
+/data/yse_pz/YSE_PZ_experimental/YSE_App/catalog_import/positions.py to create an entry for
+the coordinate supplement. Include the FITS reference. Never substitute plate RA and DEC.
+The position note stays in CatalogEntry.extra and appears on the transient page for new objects.
+OSC position matching and TNS cone searches skip approximate fiber positions. Exact name matching
+remains available. A reviewed survey position needs a reference. Hold ambiguous identities for review.
+
 ## Pilot checks after #1102–#1114
 
 Use the stack variables above. Run 2.2 again and compare the plan before approving 2.3.
@@ -581,3 +626,68 @@ single camera referenced by photometry headers if unique. Leave ambiguous duplic
 for review. A held alias is skipped on load and may still have a legacy mapping.
 Verify all affected aliases after the load and before importing data. No existing
 photometry, filter links or camera records are merged by this operation.
+
+## Reviewed observations, December 2026
+
+Pass the same frozen TNS public objects ZIP via `--tns-filters "$TNS_FILE"` to
+`import_osc` during preview, import and retries. This option makes no API calls.
+Only a TNS-cited unbanded discovery detection with the same IAU designation, UTC
+calendar date and magnitude within 0.05 mag can use the discovery filter.
+Exclude Latest Supernovae (Rochester) maximum-light rows before assigning
+filters, matching reductions or choosing fallback spectrum dates. The OSC
+Rochester task writes only time, time unit, magnitude and sources on these
+rows, even when it also cites TNS or another survey. Omit peak quantities
+citing Latest Supernovae too. Keep discovery metadata, limits, independent
+survey measurements and separately sourced peaks. Inspect the per-entry
+warning for counts. Reconcile older pilot imports separately.
+Unverified bands remain unknown. Retain upper and lower limits.
+
+Run the instrument census again before importing. LCOGT is Las Cumbres.
+Generic network data, 1 m data and 2 m data retain distinct telescope labels.
+A bare LCO designation requires publication evidence. Section 2.1 of
+https://arxiv.org/pdf/1805.05810 identifies the 1 m Las Cumbres CCD observations. For 2016AJ....151...33G,
+keep the CTIO 0.9 m detector unknown because both a photometer and CCD were used.
+Early Clay_Mag_2 spectra with MagE retain the Clay attribution through 2013.
+PTF and iPTF at P48 share CFH12k. P60 remains distinct.
+
+Swift reductions stay visible. Swift optical and UV bands use uppercase.
+KAIT4 CLEAR becomes clear. Repeated measurements with the same source, epoch,
+setup, passband, magnitude and limit status are consolidated. A matched Gaia
+alert takes precedence over TNS. For SN2013dy prefer Stahl (2019MNRAS.490.3882S)
+over Pan (2015MNRAS.452.4307P) on matched KAIT epochs. Keep unique points
+from both series visible. Zheng (2013ApJ...778L..15Z) reported early photometry.
+Exclude the unrelated 2012 citation from the entire entry. Alternate
+measurements remain available in the detailed table and exports.
+
+A complete filename date can replace a missing observation time. It has day
+precision and cannot automatically supersede an existing spectrum. Invalid
+wavelengths are dropped. OSC arrays store invalid flux and error values as NaN.
+The pixel API represents missing flux as JSON null.
+Already imported entries require separate reconciliation before reprocessing.
+
+Retain ESSENCEm038 (SN II) and skip the duplicate 2MASSJ02051081-0447150.
+The alias is already on the ESSENCE entry. All 1,742 wavelength and flux
+pairs coincide with the WISeREP copy at https://www.wiserep.org/object/4419.
+ESO observation 200153077 names target m038. Keep MJD 53649.283 and record
+the duplicate archive citation and filename in the spectrum metadata.
+
+For missing SNLS epochs, match the exact OSC name, Balland citation and filename
+to the ESO raw FORS log in YSE_App/catalog_import/snls_exposures.json. The epoch
+is halfway between first start and final shutter close, including gaps. Group
+simultaneous detector files by start time. Require agreement with Table 1 on
+exposure count and duration. Five discrepant sequences retain flagged fallback
+times. The log uses https://archive.eso.org/tap_obs/sync and
+https://arxiv.org/pdf/0909.3316. No external query is needed at import.
+
+## Source attribution and solar system exclusions
+
+OSC remains the import origin and can supply metadata. Observation references
+omit its catalog paper and the OSC prefix. An unresolved OSC-only observation
+stops that entry for review. For PTF12dam, the original submission identifies
+De Cia et al. (2018ApJ...860..100D). Require an exact match to its 323 rows
+before restoring the link. See
+https://github.com/astrocatalogs/sne-internal/blob/e5ea1d31ccd2337474e95441ebca2fd1efc77242/PTF12dam.json
+and https://arxiv.org/abs/1708.01623.
+
+Exclude ASASSN-18xc (AT2018hdf), identified as comet C/2017 T2 in
+https://www.astronomy.ohio-state.edu/asassn/transients.html.

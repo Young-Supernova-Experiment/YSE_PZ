@@ -147,11 +147,14 @@ def match_transient(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSE
     if alt is not None:
         return alt.transient, 'alternate name %s' % alt.name
     t = plan['transient']
+    from .positions import approximate, position_note
+    if approximate(plan.get('extra')):
+        return None, ''
     if t['ra'] is not None and t['dec'] is not None and match_radius > 0:
         best, best_sep = None, None
         for cand in Transient.objects.filter(_box(t['ra'], t['dec'], match_radius)).only('id', 'name', 'ra', 'dec'):
             sep = _separation_arcsec(t['ra'], t['dec'], cand.ra, cand.dec)
-            if sep <= match_radius and (best_sep is None or sep < best_sep):
+            if sep <= match_radius and (best_sep is None or sep < best_sep) and not position_note(cand):
                 best, best_sep = cand, sep
         if best is not None:
             return Transient.objects.get(pk=best.pk), 'position (%.2f arcsec from %s)' % (best_sep, best.name)
@@ -196,7 +199,8 @@ class Planner:
         return self.resolver.resolve(phot_set['telescope'], phot_set['instrument'], phot_set['points'][0]['mjd'])
 
     def spectrum_instrument(self, spectrum: dict) -> Instrument:
-        return self.resolver.resolve(spectrum['telescope'], spectrum['instrument'], spectrum['mjd'])
+        return self.resolver.resolve(spectrum['telescope'], spectrum['instrument'],
+                                     None if spectrum['info'].get('time_missing') else spectrum['mjd'])
 
     def photometry_decisions(self, plan: dict, transient: Optional[Transient]) -> Dict[tuple, tuple]:
         """``{(set index, point index): (decision, Match or None)}`` against the transient's data."""
@@ -207,7 +211,8 @@ class Planner:
             for pi, p in enumerate(phot_set['points']):
                 info = p['info']
                 uncertain = (inst.name == 'Unknown' or p['mag'] is None or info['upperlimit'] or info['lowerlimit']
-                             or (info.get('extra') or {}).get('yse_reduction'))
+                             or (info.get('extra') or {}).get('yse_reduction')
+                             or (info.get('extra') or {}).get('yse_origin', {}).get('review'))
                 new.append(matching.Obs(key=(si, pi), mjd=p['mjd'], instrument_id=inst.id, band=p['band'],
                                         mag=p['mag'], uncertain=bool(uncertain)))
         found = {}
@@ -222,8 +227,11 @@ class Planner:
         new = []
         for i, s in enumerate(plan['spectra']):
             waves = [p[0] for p in s['pixels']]
-            new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=self.spectrum_instrument(s).id,
-                                    uncertain=bool(s['info'].get('time_missing') or
+            inst = self.spectrum_instrument(s)
+            new.append(matching.Obs(key=i, mjd=s['mjd'], instrument_id=inst.id,
+                                    uncertain=bool(inst.name == 'Unknown' or s['info'].get('time_missing') or
+                                                   (s['info'].get('extra') or {}).get('yse_date_source') or
+                                                   (s['info'].get('extra') or {}).get('yse_origin', {}).get('review') or
                                                    'NOT_FLUX_CALIBRATED' in s['quality_flags']),
                                     wavelength_min=min(waves), wavelength_max=max(waves)))
         found = {}
@@ -563,9 +571,9 @@ class Writer:
         return [by_alias[a] for a in aliases if a in by_alias]
 
     @staticmethod
-    def _reference(sources: List[CatalogSource]) -> str:
+    def _reference(sources: List[CatalogSource]) -> Optional[str]:
         names = ', '.join(dict.fromkeys(s.bibcode or s.reference or s.name for s in sources))
-        return ('OSC: ' + names)[:MAX_REFERENCE_LENGTH] if names else 'OSC'
+        return names[:MAX_REFERENCE_LENGTH] or None
 
     def _write_quantities(self, entry, transient, plan, by_alias) -> int:
         through = TransientCatalogQuantity.sources.through
@@ -612,7 +620,8 @@ class Writer:
             sources = self._sources_for(phot_set['source_aliases'], by_alias)
             header = TransientPhotometry.objects.create(
                 transient=transient, instrument=instrument, obs_group=self.obs_group(),
-                reference=self._reference(sources), **self.audit)
+                reference=(phot_set['preferred_reference'] if phot_set.get('preferred_reference')
+                           else self._reference(sources)), **self.audit)
             header.groups.add(self.public_group())
             info = TransientPhotometryCatalogInfo.objects.create(photometry=header, entry=entry, **self.audit)
             info.sources.set(sources)
@@ -681,8 +690,9 @@ class Writer:
             info = TransientSpectrumCatalogInfo.objects.create(
                 spectrum=spectrum, entry=entry, **{f: s['info'].get(f) for f in osc.SPEC_INFO_FIELDS}, **self.audit)
             info.sources.set(sources)
+            errors = [p[2] for p in s['pixels']]
             spectrum_arrays.save(spectrum, [p[0] for p in s['pixels']], [p[1] for p in s['pixels']],
-                                 [p[2] for p in s['pixels']])
+                                 errors if any(e is not None for e in errors) else None, preserve_missing=True)
             if m is not None:
                 previous = None
                 if decision == matching.SUPERSEDED_EXISTING:
