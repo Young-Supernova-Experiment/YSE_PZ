@@ -1,7 +1,7 @@
 """OSC instrument evidence shared by the alias census and the importer."""
 import re
 
-from . import osc
+from . import osc, reviewed
 
 NORTH = ('Gemini North', 'GMOS-N')
 SOUTH = ('Gemini South', 'GMOS-S')
@@ -33,7 +33,7 @@ WINDOWS = {
     NORTH: (200107, None), SOUTH: (200212, None), GEMINI: (200107, None),
 }
 # Never let a legacy alias or a globally unique camera override a contextual pair.
-EXACT = {SEDM, HALE, EFOSC, OPTICAL, INFRARED, OGLE, *CSP.values(), *WINDOWS}
+EXACT = {*reviewed.EXACT, SEDM, HALE, EFOSC, OPTICAL, INFRARED, OGLE, *CSP.values(), *WINDOWS}
 EXACT.update((t, 'Unknown') for t in [*FACILITIES.values(), *(t for t, i in WINDOWS)])
 EXACT = {(t.lower(), i.lower()): (t, i) for t, i in EXACT}
 
@@ -177,6 +177,9 @@ class Origins:
                     and filename.endswith('-hale.flm') and start and end and 197201 <= start <= end <= 197312):
                 return record(HALE, 'reviewed pre-DBSP Hale multichannel spectrum')
 
+        override = reviewed.setup(t, i, papers, start, end, kind)
+        if override:
+            pair, reason = override, 'reviewed observing setup'
         if pair in WINDOWS:
             first, last = WINDOWS[pair]
             if not start or not end:

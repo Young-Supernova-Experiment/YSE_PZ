@@ -513,29 +513,37 @@ def _parse_phot_point(raw: dict, warnings: List[str]) -> Optional[dict]:
 
 
 def _spectrum_pixels(raw: dict, warnings: List[str], label: str) -> List[Tuple[float, float, Optional[float]]]:
-    """``[(wavelength in Angstrom, flux, flux error or None), ...]``, non-finite pixels dropped."""
+    """``[(wavelength in Angstrom, flux, flux error or None), ...]``, invalid wavelengths dropped, missing flux stored as NaN."""
     rows = raw.get('data')
     if rows is None and raw.get('wavelengths') is not None:
         waves, fluxes = raw.get('wavelengths') or [], raw.get('fluxes') or []
         errors = raw.get('errors') or [None] * len(waves)
-        rows = list(zip(waves, fluxes, errors))
+        rows = [(w, fluxes[j] if j < len(fluxes) else None, errors[j] if j < len(errors) else None)
+                for j, w in enumerate(waves)]
     rows = rows or []
     unit = (to_text(raw.get('u_wavelengths')) or 'Angstrom').strip().lower()
     factor = WAVELENGTH_TO_ANGSTROM.get(unit)
     if factor is None:
         warnings.append('%s: wavelength unit %r kept as is' % (label, unit))
         factor = 1.0
-    pixels, dropped = [], 0
+    pixels, dropped, missing = [], 0, 0
     for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
+        if not isinstance(row, (list, tuple)) or not row:
             dropped += 1
             continue
-        w, f = to_float(row[0]), to_float(row[1])
+        w, f = to_float(row[0]), to_float(row[1]) if len(row) > 1 else None
         e = to_float(row[2]) if len(row) > 2 else None
-        if w is None or f is None:
+        if w is None:
             dropped += 1
             continue
+        if f is None:
+            missing += 1
+            f = math.nan
+        if len(row) > 2 and row[2] is not None and e is None:
+            e = math.nan
         pixels.append((w * factor, f, e))
+    if missing:
+        warnings.append('%s: %d non-numeric fluxes stored as NaN' % (label, missing))
     if dropped:
         warnings.append('%s: %d non-numeric pixels dropped' % (label, dropped))
     return pixels
@@ -547,6 +555,11 @@ def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnin
     info: Dict[str, Any] = {'time_start': start, 'time_end': end, 'u_time': unit, 'time_missing': None}
     if mjd is not None and mjd < MIN_MJD:
         mjd = None
+    from .reviewed import filename_mjd
+    recovered = filename_mjd(raw.get('filename')) if mjd is None else None
+    if recovered is not None:
+        mjd = recovered
+        warnings.append('%s: date from filename' % label)
     if mjd is None:
         if fallback_mjd is None:
             warnings.append('%s: no time and no discovery/peak date to stand in; skipped' % label)
@@ -576,6 +589,8 @@ def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnin
         flags.append('HOST_CONTAMINATED')
     known = set(SPEC_INFO_FLOAT_FIELDS + SPEC_INFO_TEXT_FIELDS + SPEC_INFO_BOOL_FIELDS + SPEC_SPECIAL_FIELDS)
     extra = {k: v for k, v in raw.items() if k not in known}
+    if recovered is not None:
+        extra['yse_date_source'] = 'filename'
     info['extra'] = extra or None
     return {
         'mjd': mjd,
@@ -722,7 +737,7 @@ def _entry_sources(name, records, warnings):
     return sources
 
 
-def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
+def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=None) -> dict:
     """The import plan for one OSC entry. Pure Python: safe to run without a database."""
     warnings: List[str] = []
     sources = _entry_sources(name, entry.get('sources') or [], warnings)
@@ -747,10 +762,17 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         else:
             extra[key] = value
 
+    from . import reviewed
     from .provenance import Origins
     fields = _transient_fields(name, quantities, warnings)
     origins = Origins(sources, fields["dec"])
     phot_sets: Dict[tuple, dict] = OrderedDict()
+    seen = set()
+    duplicates = 0
+    discovery = tns.name(name) if tns and re.fullmatch(r'(SN|AT)?[0-9]{4}[a-zA-Z]+', name) else None
+    single_discovery = discovery and sum(
+        1 for r in entry.get('photometry') or [] if isinstance(r, dict) and not r.get('band')
+        and any(origins.names.get(a) == 'Transient Name Server' for a in source_aliases(r.get('source')))) == 1
     for raw in entry.get('photometry') or []:
         if not isinstance(raw, dict):
             continue
@@ -764,6 +786,23 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         tel, inst = origins.resolve(raw, 'photometry', info, warnings)
         if not tel and not inst and (info['telescope'] or info['instrument']):
             warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
+        dates = [q['value'] for q in quantities.get('discoverdate', [])
+                 if set(q['source_aliases']) == set(point['source_aliases'])] if single_discovery else []
+        reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery, dates)
+        # Keep different filters, reductions, limits and facilities even at the same time.
+        if point['source_aliases'] and any(v is not None for v in (
+                point['mag'], info['flux'], info['fluxdensity'], info['countrate'])):
+            identity = (tel, inst, tuple(sorted(point['source_aliases'])), point['mjd'], point['band'],
+                        point['mag'], point['mag_sys'], info['bandset'], info['observatory'], info['survey'],
+                        bool(info['upperlimit']), bool(info['lowerlimit']), info['time_start'], info['time_end'],
+                        info['reducer'], info['flux'], info['fluxdensity'], info['countrate'], info['u_flux'],
+                        info['u_fluxdensity'], info['u_countrate'], info['frequency'], info['u_frequency'],
+                        info['energy_low'], info['energy_high'], info['u_energy'], info['wavelength'], info['u_wavelength'],
+                        tuple(info.get(k) for k in ('host', 'includeshost', 'synthetic', 'simulated', 'kcorrected')))
+            if identity in seen:
+                duplicates += 1
+                continue
+            seen.add(identity)
         key = (tel, inst, info['observatory'], info['survey'], point['source_aliases'])
         phot_set = phot_sets.get(key)
         if phot_set is None:
@@ -774,7 +813,9 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         phot_set['points'].append(point)
 
     from . import reductions
-    candidates = reductions.mark(phot_sets.values(), sources)
+    candidates = reductions.mark(phot_sets.values(), sources, name)
+    if duplicates:
+        warnings.append('%d duplicate photometry rows consolidated' % duplicates)
     if candidates:
         warnings.append('possible repeated reductions: %d points' % candidates)
     fallback_mjd = None
@@ -791,6 +832,13 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
             if spectrum is not None:
                 spectrum['telescope'], spectrum['instrument'] = origins.resolve(
                     raw, 'spectra', spectrum['info'], warnings)
+                if (name == 'ESSENCEm038' and spectrum['info']['filename'] == 'm038_20051006.283_fors1.flm'
+                        and spectrum['mjd'] == 53649.283 and len(spectrum['pixels']) == 1742):
+                    # The second OSC entry reproduces this array with only day precision.
+                    spectrum['info']['extra'] = dict(spectrum['info']['extra'] or {}, yse_duplicate={
+                        'entry': '2MASSJ02051081-0447150', 'source': 'WISeREP', 'bibcode': '2012PASP..124..668Y',
+                        'url': 'https://www.wiserep.org/object/4419', 'mjd': 53649,
+                        'filename': '2MASSJ02051081-0447150_2005-10-06_fors1_1.ascii'})
                 spectra.append(spectrum)
 
     cited = set()

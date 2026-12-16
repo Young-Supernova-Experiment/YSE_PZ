@@ -3875,6 +3875,8 @@ Only after verification, set `YSE_WISEREP_CRON=1` on both the scheduler and work
 
 ## 6 · Changelog
 
+* 2026-12-15 v140, **OSC observation review** (#1147–#1152). Before the next OSC import, repeat the equipment census and use the same --tns-filters "$TNS_FILE" supplement for preview and write. Review existing entries separately. No migration.
+
 * 2026-12-15 v139, **OSC SDSS releases and fiber coordinates** (#1142, #1143). No deployment action. Before importing, review position supplements and confirm alternate flags with /data/yse_pz/YSE_PZ_experimental/docs/osc-import.md.
 
 * 2026-12-15 v138, **OSC observing logs** (#1140). No deployment action. Review the reported EFOSC2 epoch discrepancy before ingestion. Original timestamps are preserved.

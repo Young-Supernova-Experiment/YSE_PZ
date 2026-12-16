@@ -42,8 +42,8 @@ def _models(host: bool):
 
 
 def build(spectrum, wavelength: Sequence[float], flux: Sequence[float], flux_err: Optional[Sequence[float]] = None, *,
-          host: bool = False):
-    """An unsaved arrays row for ``spectrum``: pixels sorted by wavelength, non-finite wavelength or flux dropped.
+          host: bool = False, preserve_missing=False):
+    """An unsaved arrays row for ``spectrum``: pixels sorted by wavelength, retain missing flux only when requested.
 
     ``flux_err`` may be None, or contain None / NaN for pixels without an error (stored as NaN).
     """
@@ -52,12 +52,12 @@ def build(spectrum, wavelength: Sequence[float], flux: Sequence[float], flux_err
     e = None
     if flux_err is not None:
         e = np.array([np.nan if v is None else v for v in flux_err], dtype=float)
-    keep = np.isfinite(w) & np.isfinite(f)
+    keep = np.isfinite(w) & (np.isfinite(f) | (preserve_missing & np.isnan(f)))
     order = np.argsort(w[keep], kind='stable')
     w, f = w[keep][order], f[keep][order]
     if e is not None:
         e = e[keep][order]
-        if not np.isfinite(e).any():
+        if not np.isfinite(e).any() and not preserve_missing:
             e = None
     if not len(w):
         raise ValueError('spectrum has no finite pixels')
@@ -66,9 +66,9 @@ def build(spectrum, wavelength: Sequence[float], flux: Sequence[float], flux_err
                  n_pixels=len(w), wavelength_min=float(w[0]), wavelength_max=float(w[-1]))
 
 
-def save(spectrum, wavelength, flux, flux_err=None, *, host: bool = False):
+def save(spectrum, wavelength, flux, flux_err=None, *, host: bool = False, preserve_missing=False):
     """Write (or replace) the arrays of a saved spectrum."""
-    row = build(spectrum, wavelength, flux, flux_err, host=host)
+    row = build(spectrum, wavelength, flux, flux_err, host=host, preserve_missing=preserve_missing)
     row.save()
     return row
 

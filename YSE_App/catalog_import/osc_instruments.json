@@ -18,7 +18,7 @@
     {"telescope": "s[aá]nchez", "instrument": "", "target_telescope": "Carlos Sánchez Telescope", "target_instrument": "Unknown"},
     {"telescope": "(sdss|sloan)", "instrument": "(|sdss)", "target_telescope": "SDSS", "target_instrument": "SDSS"},
     {"telescope": "(catalina schmidt|catalina|css)", "target_telescope": "CSS", "target_instrument": "CSS"},
-    {"any": "ptf48", "target_telescope": "P48", "target_instrument": "PTF"},
+    {"any": "ptf48", "target_telescope": "P48", "target_instrument": "CFH12k"},
     {"telescope": "(p48|palomar[ -]?48(-?in)?)", "instrument": "cfh12k", "target_telescope": "P48", "target_instrument": "CFH12k"},
     {"telescope": "(p48|palomar[ -]?48(-?in)?)", "instrument": "", "target_telescope": "P48", "target_instrument": "P48"},
     {"telescope": "kait([0-9])", "target_telescope": "KAIT", "target_instrument": "KAIT\\1"},
