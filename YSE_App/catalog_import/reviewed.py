@@ -78,7 +78,7 @@ def filename_mjd(filename):
     return float((date - osc.MJD_EPOCH.date()).days)
 
 
-def discovery_band(point, record, discovery_dates):
+def discovery_band(point, record):
     if not record or point['band'] != 'Unknown' or point['mag'] is None:
         return
     band = record.get('filter')
@@ -90,10 +90,8 @@ def discovery_band(point, record, discovery_dates):
     if (not band or band.lower() in ('other', 'unknown', 'none', 'clear?', '-') or len(band) > 64 or mag is None
             or abs(mag - point['mag']) > 0.050001):
         return
-    # Latest Supernovae supplies a rounded maximum, often noon before the
-    # discovery day. Require an independent, same-source OSC discovery date.
     offset = (date - osc.MJD_EPOCH.date()).days - point['mjd']
-    if not -1 < offset <= 0 and not (offset == 0.5 and discovery_dates == [date.strftime('%Y/%m/%d')]):
+    if not -1 < offset <= 0:
         return
     info = point['info']
     if info['upperlimit'] or info['lowerlimit']:
@@ -103,7 +101,7 @@ def discovery_band(point, record, discovery_dates):
         'name': record['objname'], 'date': record['discoverydate'], 'mag': mag, 'band': band, 'offset_days': offset})
 
 
-def normalize(point, t, i, sources, record, dates):
+def normalize(point, t, i, sources, record):
     t, i = (t or '').lower(), (i or '').lower()
     if 'swift' in (t, i) or 'uvot' in (t, i) or t == 'swift/uvot':
         if point['band'].lower() in ('u', 'b', 'v', 'w1', 'w2', 'm2', 'uvw1', 'uvw2', 'uvm2', 'white'):
@@ -111,7 +109,7 @@ def normalize(point, t, i, sources, record, dates):
     if 'kait4' in (t, i) and point['band'].lower() == 'clear':
         point['band'] = 'clear'
     if 'Transient Name Server' in sources:
-        discovery_band(point, record, dates if sources == {'Transient Name Server', 'Latest Supernovae'} else [])
+        discovery_band(point, record)
 
 
 @functools.lru_cache(maxsize=1)

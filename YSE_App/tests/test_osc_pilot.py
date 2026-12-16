@@ -239,20 +239,33 @@ class ReviewDecisionsTests(SimpleTestCase):
         self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in groups],
                          ['preferred', 'alternate', None, None])
 
-    def test_rounded_discovery_requires_same_sources_and_date(self):
+    def test_rochester_maxima_do_not_become_observations_or_peaks(self):
         tns = tns_public.PublicObjects([dict(name='2019xyz', discoverydate='2019-11-04', discoverymag='19.56',
                                              filter='g')])
+        peak = dict(time=58791.5, magnitude=19.6, source='1,2', u_time='MJD')
         entry = {'sources': [dict(alias='1', name='Transient Name Server'), dict(alias='2', name='Latest Supernovae')],
                  'discoverdate': [dict(value='2019/11/04', source='1,2')],
-                 'photometry': [dict(time=58790.5, magnitude=19.6, source='1,2')]}
-        def band():
-            return osc.parse_entry('AT2019xyz', entry, tns=tns)['photometry_sets'][0]['points'][0]['band']
-        self.assertEqual(band(), 'g')
-        entry['discoverdate'][0]['source'] = '2'
-        self.assertEqual(band(), 'Unknown')
-        entry['discoverdate'][0]['source'] = '1,2'
-        entry['photometry'][0]['magnitude'] = 20
-        self.assertEqual(band(), 'Unknown')
+                 'maxvisualabsmag': [dict(value='-19', source='1,2', derived=True)],
+                 'maxdate': [dict(value='2019/11/04', source='2')],
+                 'maxabsmag': [dict(value='-18', source='1')],
+                 'photometry': [peak, dict(peak, time=58790.5), dict(peak, source='1'),
+                                dict(peak, upperlimit=True), dict(peak, band='R')]}
+        plan = osc.parse_entry('AT2019xyz', entry, tns=tns)
+        points = [p for g in plan['photometry_sets'] for p in g['points']]
+        self.assertEqual([p['band'] for p in points], ['g', 'Unknown', 'R'])
+        self.assertTrue(points[1]['info']['upperlimit'])
+        self.assertEqual({q['key'] for q in plan['quantities']}, {'discoverdate', 'maxabsmag'})
+        self.assertEqual(plan['transient']['abs_mag_peak'], -18)
+        self.assertIsNone(plan['transient']['abs_mag_peak_date'])
+        self.assertTrue(plan['transient']['disc_date'])
+
+    def test_rochester_maximum_cannot_supply_a_spectrum_date(self):
+        entry = {'sources': [dict(alias='7', name='Latest Supernovae')],
+                 'maxdate': [dict(value='2019/04/03', source='7')],
+                 'spectra': [dict(data=[[4000, 1]])]}
+        plan = osc.parse_entry('Synthetic', entry)
+        self.assertFalse(plan['spectra'])
+        self.assertTrue(any('no time and no discovery/peak date' in w for w in plan['warnings']))
 
     def test_reviewed_series_preserves_unpaired_data_and_sources(self):
         entry = {'sources': [dict(alias=str(j), bibcode=b) for j, b in enumerate(
