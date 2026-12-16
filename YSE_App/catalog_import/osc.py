@@ -749,6 +749,17 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
     """The import plan for one OSC entry. Pure Python: safe to run without a database."""
     warnings: List[str] = []
     sources = _entry_sources(name, entry.get('sources') or [], warnings)
+    if name == 'SN2013dy':
+        # Exclude an unrelated citation everywhere, including spectra and quantities.
+        excluded = {s['alias'] for s in sources if s['bibcode'] == '2012MNRAS.425.1789S'}
+        sources = [s for s in sources if s['alias'] not in excluded]
+        entry = entry.copy()
+        for key, rows in entry.items():
+            if not isinstance(rows, list) or key in ('sources', 'models'):
+                continue
+            entry[key] = [
+                dict(row, source=','.join(a for a in source_aliases(row['source']) if a not in excluded))
+                if isinstance(row, dict) and 'source' in row else row for row in rows]
     known_aliases = {s['alias'] for s in sources}
 
     # Model data are not imported yet: rows citing a model are only counted.

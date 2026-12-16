@@ -649,11 +649,10 @@ PTF and iPTF at P48 share CFH12k. P60 remains distinct.
 Swift reductions stay visible. Swift optical and UV bands use uppercase.
 KAIT4 CLEAR becomes clear. Repeated measurements with the same source, epoch,
 setup, passband, magnitude and limit status are consolidated. A matched Gaia
-alert takes precedence over TNS. For SN2013dy prefer Pan (2015MNRAS.452.4307P)
-on matched KAIT epochs. Keep unique points from both series visible. Zheng
-(2013ApJ...778L..15Z) reported early photometry. Stahl (2019MNRAS.490.3882S)
-provides a later reduction. Silverman (2012MNRAS.425.1789S) cites the archive.
-The alternate
+alert takes precedence over TNS. For SN2013dy prefer Stahl (2019MNRAS.490.3882S)
+over Pan (2015MNRAS.452.4307P) on matched KAIT epochs. Keep unique points
+from both series visible. Zheng (2013ApJ...778L..15Z) reported early photometry.
+Exclude the unrelated 2012 citation from the entire entry. Alternate
 measurements remain available in the detailed table and exports.
 
 A complete filename date can replace a missing observation time. It has day

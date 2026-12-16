@@ -262,7 +262,10 @@ class ReviewDecisionsTests(SimpleTestCase):
                                 dict(time=56507, magnitude=18, instrument='KAIT', source='3', band='V', upperlimit=True),
                                 dict(time=56960, magnitude=16, telescope='LCO', source='4', band='V')]}
         a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
-        self.assertEqual(a['source_aliases'], ('1', '2'))
+        self.assertEqual(a['source_aliases'], ('2',))
+        self.assertEqual(a['points'][0]['source_aliases'], ('2',))
+        self.assertEqual(len(osc.parse_entry('SN2013dy', entry)['sources']), 3)
+        self.assertEqual(len(osc.parse_entry('Other', entry)['sources']), 4)
         self.assertEqual(a['preferred_reference'], '2019MNRAS.490.3882S')
         self.assertIsNone(phot.reduction(b['points'][0]['info']['extra']))
         self.assertIsNone(phot.reduction(b['points'][1]['info']['extra']))
@@ -272,9 +275,9 @@ class ReviewDecisionsTests(SimpleTestCase):
         entry['photometry'][1]['magnitude'] = 16.04
         a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
         self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in (a, b)],
-                         ['alternate', 'preferred'])
+                         ['preferred', 'alternate'])
         self.assertEqual(a['points'][0]['info']['extra']['yse_reduction']['preferred_reference'],
-                         '2015MNRAS.452.4307P')
+                         '2019MNRAS.490.3882S')
 
     def test_archive_midpoint(self):
         from unittest.mock import patch
