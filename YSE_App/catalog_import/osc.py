@@ -549,14 +549,20 @@ def _spectrum_pixels(raw: dict, warnings: List[str], label: str) -> List[Tuple[f
     return pixels
 
 
-def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnings: List[str]) -> Optional[dict]:
+def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnings: List[str], *, name, references) -> Optional[dict]:
     label = 'spectrum %d (%s)' % (index, to_text(raw.get('filename')) or 'no filename')
     mjd, start, end, unit = _time_fields(raw)
     info: Dict[str, Any] = {'time_start': start, 'time_end': end, 'u_time': unit, 'time_missing': None}
     if mjd is not None and mjd < MIN_MJD:
         mjd = None
-    from .reviewed import filename_mjd
+    from .reviewed import filename_mjd, snls_epoch
     recovered = filename_mjd(raw.get('filename')) if mjd is None else None
+    archive = None
+    if mjd is None and recovered is None:
+        papers = {references.get(a) for a in source_aliases(raw.get('source'))}
+        archive = snls_epoch(name, to_text(raw.get('filename')), papers)
+        if archive:
+            mjd = archive[0]
     if recovered is not None:
         mjd = recovered
         warnings.append('%s: date from filename' % label)
@@ -591,6 +597,8 @@ def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnin
     extra = {k: v for k, v in raw.items() if k not in known}
     if recovered is not None:
         extra['yse_date_source'] = 'filename'
+    if archive:
+        extra.update(yse_date_source='ESO exposure midpoint', yse_eso=archive[1])
     info['extra'] = extra or None
     return {
         'mjd': mjd,
@@ -828,7 +836,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         if is_model_row(raw):
             model_rows['spectra'] += 1
         elif isinstance(raw, dict):
-            spectrum = _parse_spectrum(raw, index, fallback_mjd, warnings)
+            spectrum = _parse_spectrum(raw, index, fallback_mjd, warnings, name=name, references=origins.references)
             if spectrum is not None:
                 spectrum['telescope'], spectrum['instrument'] = origins.resolve(
                     raw, 'spectra', spectrum['info'], warnings)

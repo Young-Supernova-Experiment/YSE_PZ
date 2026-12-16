@@ -649,9 +649,11 @@ PTF and iPTF at P48 share CFH12k. P60 remains distinct.
 Swift reductions stay visible. Swift optical and UV bands use uppercase.
 KAIT4 CLEAR becomes clear. Repeated measurements with the same source, epoch,
 setup, passband, magnitude and limit status are consolidated. A matched Gaia
-alert takes precedence over TNS. For SN2013dy prefer the KAIT series citing
-2012MNRAS.425.1789S and retain all its original citations. Hide the 2015 KAIT series by default,
-including unmatched detections with zero recorded matches. The alternate
+alert takes precedence over TNS. For SN2013dy prefer Pan (2015MNRAS.452.4307P)
+on matched KAIT epochs. Keep unique points from both series visible. Zheng
+(2013ApJ...778L..15Z) reported early photometry. Stahl (2019MNRAS.490.3882S)
+provides a later reduction. Silverman (2012MNRAS.425.1789S) cites the archive.
+The alternate
 measurements remain available in the detailed table and exports.
 
 A complete filename date can replace a missing observation time. It has day
@@ -665,3 +667,11 @@ The alias is already on the ESSENCE entry. All 1,742 wavelength and flux
 pairs coincide with the WISeREP copy at https://www.wiserep.org/object/4419.
 ESO observation 200153077 names target m038. Keep MJD 53649.283 and record
 the duplicate archive citation and filename in the spectrum metadata.
+
+For missing SNLS epochs, match the exact OSC name, Balland citation and filename
+to the ESO raw FORS log in YSE_App/catalog_import/snls_exposures.json. The epoch
+is halfway between first start and final shutter close, including gaps. Group
+simultaneous detector files by start time. Require agreement with Table 1 on
+exposure count and duration. Five discrepant sequences retain flagged fallback
+times. The log uses https://archive.eso.org/tap_obs/sync and
+https://arxiv.org/pdf/0909.3316. No external query is needed at import.
