@@ -4,7 +4,7 @@ Open Supernova Catalog (OSC) entries -> an import plan, without Django or a data
 An OSC entry is one JSON file, ``{"SN2011fe": {...}}``, in the schema described at
 https://github.com/astrocatalogs/schema (and the key lists of the ``astrocats`` package).
 :func:`parse_entry` turns it into a plain dict (the "plan") that ``osc_writer`` applies to the
-database and that ``describe_plan`` summarises for a dry run. Everything in the entry ends up
+database and that ``describe_plan`` summarises for a dry run. Retained data end up
 somewhere in the plan: keys with no column of their own go into ``extra`` dicts.
 
 Conventions:
@@ -768,6 +768,15 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
     def is_model_row(raw) -> bool:
         return isinstance(raw, dict) and raw.get('model') not in (None, '')
 
+    # OSC's Rochester task copies a rounded maximum as an unbanded
+    # magnitude, often co-citing the discovery survey. Exclude it before
+    # choosing peak fields, spectrum fallback dates or discovery filters.
+    rochester = {s['alias'] for s in sources if s['name'] == 'Latest Supernovae'}
+
+    def from_rochester(row):
+        return isinstance(row, dict) and not rochester.isdisjoint(source_aliases(row.get('source')))
+
+    omitted = Counter()
     quantities: Dict[str, List[dict]] = OrderedDict()
     extra: Dict[str, Any] = {}
     for key, value in entry.items():
@@ -776,6 +785,10 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         if isinstance(value, list):
             kept = [item for item in value if not is_model_row(item)]
             model_rows['quantities'] += len(value) - len(kept)
+            if rochester and key.startswith('max'):
+                independent = [item for item in kept if not from_rochester(item)]
+                omitted['peaks'] += len(kept) - len(independent)
+                kept = independent
             if kept:
                 quantities[key] = [_parse_quantity(key, item) for item in kept]
         else:
@@ -789,14 +802,15 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
     seen = set()
     duplicates = 0
     discovery = tns.name(name) if tns and re.fullmatch(r'(SN|AT)?[0-9]{4}[a-zA-Z]+', name) else None
-    single_discovery = discovery and sum(
-        1 for r in entry.get('photometry') or [] if isinstance(r, dict) and not r.get('band')
-        and any(origins.names.get(a) == 'Transient Name Server' for a in source_aliases(r.get('source')))) == 1
     for raw in entry.get('photometry') or []:
         if not isinstance(raw, dict):
             continue
         if is_model_row(raw):
             model_rows['photometry'] += 1
+            continue
+        if (rochester and from_rochester(raw) and 'magnitude' in raw
+                and raw.keys() <= {'source', 'time', 'u_time', 'magnitude'}):
+            omitted['photometry'] += 1
             continue
         point = _parse_phot_point(raw, warnings)
         if point is None:
@@ -805,9 +819,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         tel, inst = origins.resolve(raw, 'photometry', info, warnings)
         if not tel and not inst and (info['telescope'] or info['instrument']):
             warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
-        dates = [q['value'] for q in quantities.get('discoverdate', [])
-                 if set(q['source_aliases']) == set(point['source_aliases'])] if single_discovery else []
-        reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery, dates)
+        reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery)
         # Keep different filters, reductions, limits and facilities even at the same time.
         if point['source_aliases'] and any(v is not None for v in (
                 point['mag'], info['flux'], info['fluxdensity'], info['countrate'])):
@@ -833,6 +845,9 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
 
     from . import reductions
     candidates = reductions.mark(phot_sets.values(), sources, name)
+    if sum(omitted.values()):
+        warnings.append('Latest Supernovae maxima excluded: %d photometry rows, %d peak quantities' %
+                        (omitted['photometry'], omitted['peaks']))
     if duplicates:
         warnings.append('%d duplicate photometry rows consolidated' % duplicates)
     if candidates:

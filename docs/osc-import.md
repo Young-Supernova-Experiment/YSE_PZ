@@ -633,9 +633,13 @@ Pass the same frozen TNS public objects ZIP via `--tns-filters "$TNS_FILE"` to
 `import_osc` during preview, import and retries. This option makes no API calls.
 Only a TNS-cited unbanded discovery detection with the same IAU designation, UTC
 calendar date and magnitude within 0.05 mag can use the discovery filter.
-For a single unbanded Latest Supernovae and TNS report at noon the preceding
-day, the OSC discovery date must match the TNS day and cite the same sources.
-Preserve the submitted MJD and record the offset. The parser keeps the submitted band and records the TNS evidence separately.
+Exclude Latest Supernovae (Rochester) maximum-light rows before assigning
+filters, matching reductions or choosing fallback spectrum dates. The OSC
+Rochester task writes only time, time unit, magnitude and sources on these
+rows, even when it also cites TNS or another survey. Omit peak quantities
+citing Latest Supernovae too. Keep discovery metadata, limits, independent
+survey measurements and separately sourced peaks. Inspect the per-entry
+warning for counts. Reconcile older pilot imports separately.
 Unverified bands remain unknown. Retain upper and lower limits.
 
 Run the instrument census again before importing. LCOGT is Las Cumbres.
