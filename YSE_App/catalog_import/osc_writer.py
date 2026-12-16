@@ -571,9 +571,9 @@ class Writer:
         return [by_alias[a] for a in aliases if a in by_alias]
 
     @staticmethod
-    def _reference(sources: List[CatalogSource]) -> str:
+    def _reference(sources: List[CatalogSource]) -> Optional[str]:
         names = ', '.join(dict.fromkeys(s.bibcode or s.reference or s.name for s in sources))
-        return ('OSC: ' + names)[:MAX_REFERENCE_LENGTH] if names else 'OSC'
+        return names[:MAX_REFERENCE_LENGTH] or None
 
     def _write_quantities(self, entry, transient, plan, by_alias) -> int:
         through = TransientCatalogQuantity.sources.through
@@ -620,7 +620,7 @@ class Writer:
             sources = self._sources_for(phot_set['source_aliases'], by_alias)
             header = TransientPhotometry.objects.create(
                 transient=transient, instrument=instrument, obs_group=self.obs_group(),
-                reference=('OSC: ' + phot_set['preferred_reference'] if phot_set.get('preferred_reference')
+                reference=(phot_set['preferred_reference'] if phot_set.get('preferred_reference')
                            else self._reference(sources)), **self.audit)
             header.groups.add(self.public_group())
             info = TransientPhotometryCatalogInfo.objects.create(photometry=header, entry=entry, **self.audit)

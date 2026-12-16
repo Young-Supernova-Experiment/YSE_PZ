@@ -25,6 +25,7 @@ from __future__ import annotations
 import datetime
 import functools
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -745,6 +746,51 @@ def _entry_sources(name, records, warnings):
     return sources
 
 
+def _observation_sources(name, entry, sources, warnings):
+    """Keep catalog metadata links but never credit the OSC compilation for data."""
+    catalog = {s['alias'] for s in sources if s['bibcode'] == '2017ApJ...835...64G'
+               or s['name'].lower() in ('osc', 'the open supernova catalog', 'open supernova catalog',
+                                        '2017apj...835...64g')}
+    if not catalog:
+        return entry
+    replacement = None
+    if name == 'PTF12dam':
+        # Exact multiset from sne-internal e5ea1d31/PTF12dam.json, source 1.
+        fields = 'time magnitude e_magnitude telescope band system upperlimit u_time'.split()
+        rows = sorted(tuple(str(r.get(k, '')) for k in fields) for r in entry.get('photometry') or []
+                      if isinstance(r, dict) and set(source_aliases(r.get('source'))) == catalog)
+        digest = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+        if digest == 'd3b6cf547e0e13bc58832f3728663b95f5e3caf8fd6b73d1d9bd32e22264c652':
+            for s in sources:
+                if s['bibcode'] in ('2017arXiv170801623D', '2018ApJ...860..100D'):
+                    replacement = s['alias']
+                    s.update(bibcode='2018ApJ...860..100D', name='2018ApJ...860..100D',
+                             reference='De Cia et al. (2018)', arxivid='1708.01623', refereed=True)
+                    break
+
+    def clean(row, kind):
+        if not isinstance(row, dict) or row.get('model') not in (None, ''):
+            return row
+        if kind == 'spectra' and not row.get('data'):
+            return row  # The pixel parser reports and skips empty spectra.
+        aliases = source_aliases(row.get('source'))
+        if catalog.isdisjoint(aliases):
+            return row
+        keep = [a for a in aliases if a not in catalog]
+        if not keep and replacement and kind == 'photometry' and set(aliases) == catalog:
+            keep = [replacement]
+        if not keep:
+            raise ValueError('Unresolved OSC-only %s citation for %s' % (kind, name))
+        return dict(row, source=','.join(keep))
+
+    result = entry.copy()
+    for kind in ('photometry', 'spectra'):
+        result[kind] = [clean(row, kind) for row in entry.get(kind) or []]
+    if replacement:
+        warnings.append('Restored 323 De Cia photometry links from the original submission')
+    return result
+
+
 def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=None) -> dict:
     """The import plan for one OSC entry. Pure Python: safe to run without a database."""
     warnings: List[str] = []
@@ -760,6 +806,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
             entry[key] = [
                 dict(row, source=','.join(a for a in source_aliases(row['source']) if a not in excluded))
                 if isinstance(row, dict) and 'source' in row else row for row in rows]
+    entry = _observation_sources(name, entry, sources, warnings)
     known_aliases = {s['alias'] for s in sources}
 
     # Model data are not imported yet: rows citing a model are only counted.
