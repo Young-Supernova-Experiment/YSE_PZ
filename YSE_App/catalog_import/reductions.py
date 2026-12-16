@@ -80,9 +80,9 @@ def mark(sets, sources, name=None):
                 pan = '2015MNRAS.452.4307P'
                 stahl = '2019MNRAS.490.3882S'
                 refs = [labels(g, 'bibcode') for g in (first, second)]
-                if {pan} in refs and {stahl, '2012MNRAS.425.1789S'} in refs:
-                    preferred = pan
-                    role = 'preferred' if pan in refs[0] else 'alternate'
+                if {pan} in refs and {stahl} in refs:
+                    preferred = stahl
+                    role = 'preferred' if stahl in refs[0] else 'alternate'
             if _origin(first)[0] == 'gaia':
                 alert = 'Gaia Photometric Science Alerts'
                 if {frozenset(labels(g, 'name')) for g in (first, second)} == {
@@ -98,9 +98,7 @@ def mark(sets, sources, name=None):
         for group in sets:
             if (_origin(group) or ('',))[0] != 'kait':
                 continue
-            if labels(group, 'bibcode') == {'2019MNRAS.490.3882S', '2012MNRAS.425.1789S'}:
-                # The 2012 database paper predates this SN. Keep the submitted
-                # source links but credit the reduction, separately from discovery.
+            if labels(group, 'bibcode') == {'2019MNRAS.490.3882S'}:
                 group['preferred_reference'] = '2019MNRAS.490.3882S'
                 for point in group['points']:
                     if point['band'] == 'clear' and point['mjd'] == 56483.46:
