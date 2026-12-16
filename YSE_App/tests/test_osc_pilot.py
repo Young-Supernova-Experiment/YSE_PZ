@@ -259,6 +259,14 @@ class ReviewDecisionsTests(SimpleTestCase):
         self.assertIsNone(plan['transient']['abs_mag_peak_date'])
         self.assertTrue(plan['transient']['disc_date'])
 
+    def test_rochester_maximum_cannot_supply_a_spectrum_date(self):
+        entry = {'sources': [dict(alias='7', name='Latest Supernovae')],
+                 'maxdate': [dict(value='2019/04/03', source='7')],
+                 'spectra': [dict(data=[[4000, 1]])]}
+        plan = osc.parse_entry('Synthetic', entry)
+        self.assertFalse(plan['spectra'])
+        self.assertTrue(any('no time and no discovery/peak date' in w for w in plan['warnings']))
+
     def test_reviewed_series_preserves_unpaired_data_and_sources(self):
         entry = {'sources': [dict(alias=str(j), bibcode=b) for j, b in enumerate(
             ['2012MNRAS.425.1789S', '2019MNRAS.490.3882S', '2015MNRAS.452.4307P', '2018arXiv180505810L'], 1)],
