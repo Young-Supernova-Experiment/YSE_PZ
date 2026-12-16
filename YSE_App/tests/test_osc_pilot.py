@@ -239,6 +239,27 @@ class ReviewDecisionsTests(SimpleTestCase):
         self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in groups],
                          ['preferred', 'alternate', None, None])
 
+    def test_catalog_citations_are_metadata_only(self):
+        entry = dict(sources=[dict(alias='4', bibcode='2017ApJ...835...64G'), dict(alias='9', name='Survey')],
+                     alias=[dict(value='Example', source='4')],
+                     photometry=[dict(time=55000, magnitude=19, source='4,9')],
+                     spectra=[dict(time=55000, data=[[4000, 1]], source='9,4')])
+        plan = osc.parse_entry('Example', entry)
+        self.assertEqual(plan['quantities'][0]['source_aliases'], ('4',))
+        self.assertEqual(plan['photometry_sets'][0]['source_aliases'], ('9',))
+        self.assertEqual(plan['spectra'][0]['source_aliases'], ('9',))
+        self.assertEqual(entry['photometry'][0]['source'], '4,9')
+        entry['spectra'] = [dict(time=55000, source='4')]
+        self.assertFalse(osc.parse_entry('Example', entry)['spectra'])
+        entry['photometry'][0]['source'] = '4'
+        with self.assertRaisesRegex(ValueError, 'OSC-only'):
+            osc.parse_entry('PTF12dam', entry)
+
+    def test_confirmed_comet(self):
+        self.assertTrue(osc.excluded('ASASSN-18xc'))
+        self.assertTrue(osc.excluded('AT2018hdf'))
+        self.assertFalse(osc.excluded('ASASSN-18xd'))
+
     def test_rochester_maxima_do_not_become_observations_or_peaks(self):
         tns = tns_public.PublicObjects([dict(name='2019xyz', discoverydate='2019-11-04', discoverymag='19.56',
                                              filter='g')])

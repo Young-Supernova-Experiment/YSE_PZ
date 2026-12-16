@@ -678,3 +678,16 @@ simultaneous detector files by start time. Require agreement with Table 1 on
 exposure count and duration. Five discrepant sequences retain flagged fallback
 times. The log uses https://archive.eso.org/tap_obs/sync and
 https://arxiv.org/pdf/0909.3316. No external query is needed at import.
+
+## Source attribution and solar system exclusions
+
+OSC remains the import origin and can supply metadata. Observation references
+omit its catalog paper and the OSC prefix. An unresolved OSC-only observation
+stops that entry for review. For PTF12dam, the original submission identifies
+De Cia et al. (2018ApJ...860..100D). Require an exact match to its 323 rows
+before restoring the link. See
+https://github.com/astrocatalogs/sne-internal/blob/e5ea1d31ccd2337474e95441ebca2fd1efc77242/PTF12dam.json
+and https://arxiv.org/abs/1708.01623.
+
+Exclude ASASSN-18xc (AT2018hdf), identified as comet C/2017 T2 in
+https://www.astronomy.ohio-state.edu/asassn/transients.html.
