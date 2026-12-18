@@ -37,7 +37,7 @@ asn1crypto==0.24.0
 astro-datalab==2.22.1
 astro-prost==1.2.13
 astroplan==0.8
-astropy==5.2.2
+astropy==5.3.3
 astropy-helpers==4.0.1
 async-timeout==4.0.3
 astroquery==0.4.6
