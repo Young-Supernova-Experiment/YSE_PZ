@@ -105,7 +105,7 @@ iminuit==2.6.1
 importlib-metadata==8.5.0
 importlib-resources==6.4.0
 iniconfig==1.1.1
-ipython==7.23.1
+ipython==8.10.0
 ipython-genutils==0.2.0
 itypes==1.1.0
 jedi==0.18.0
