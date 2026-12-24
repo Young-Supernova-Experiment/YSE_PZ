@@ -75,6 +75,8 @@ def _lookup(entry, client, throttle) -> tuple:
     from .positions import approximate
     if approximate(getattr(entry, 'extra', None)):
         return None, 'approximate position excluded from cone search'
+    if ((getattr(entry, 'extra', None) or {}).get('yse_review') or {}).get('separate'):
+        return None, 'reviewed as separate from the object at this position'
     year = values.get('disc_year')
     since = int(_setting('OSC_TNS_CONE_SINCE_YEAR', 2013))
     if year is None or year < since:
@@ -110,6 +112,8 @@ def _lookup_bulk(entry, objects) -> tuple:
     from .positions import approximate
     if approximate(getattr(entry, 'extra', None)):
         return None, 'approximate position excluded from cone search'
+    if ((getattr(entry, 'extra', None) or {}).get('yse_review') or {}).get('separate'):
+        return None, 'reviewed as separate from the object at this position'
     year = values.get('disc_year')
     since = int(_setting('OSC_TNS_CONE_SINCE_YEAR', 2013))
     if year is None or year < since:

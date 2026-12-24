@@ -35,6 +35,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from YSE_App.catalog_import import guard, matching, osc, osc_fetch, positions
+from YSE_App.catalog_import.review import Review
 
 
 class Command(BaseCommand):
@@ -43,6 +44,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--tns-filters', help='TNS public objects file for matching unbanded discovery magnitudes.')
         parser.add_argument('--positions', help='Reviewed JSON of supplemental positions for unlocated OSC entries.')
+        parser.add_argument('--review', help='Reviewed corrections file (JSON, see docs/osc-import.md). '
+                                             'Use the same file for the dry run, the import and retries.')
         parser.add_argument('paths', nargs='*', help='Entry files (.json, .json.gz) or directories of them.')
         parser.add_argument('--fetch', nargs='+', default=[], metavar='NAME',
                             help='Download these entries from GitHub first (e.g. SN2011fe or 2011fe).')
@@ -91,6 +94,12 @@ class Command(BaseCommand):
         from YSE_App.catalog_import import tns_public
         tns = tns_public.PublicObjects.load(opts['tns_filters']) if opts.get('tns_filters') else None
         supplements = positions.read(opts['positions']) if opts['positions'] else {}
+        try:
+            review = Review.load(opts['review']) if opts['review'] else None
+        except (OSError, ValueError) as exc:
+            raise CommandError('--review: %s' % exc)
+        if review:
+            self.stdout.write('Review file: %d entries, sha256 %s' % (len(review.entries), review.digest))
         self.apply = opts['apply']
         sources = [(path, None) for path in opts['paths']]
         if opts['fetch']:
@@ -116,7 +125,7 @@ class Command(BaseCommand):
         report = self.report = open(opts['report'], 'a') if opts['report'] else None
         started = time.time()
         try:
-            for path, key in self._files(sources):
+            for path, key, late in self._ordered(sources, review):
                 if opts['limit'] is not None and self.counts['entries'] >= opts['limit']:
                     break
                 key = key or osc_fetch.entry_key(path)
@@ -127,23 +136,35 @@ class Command(BaseCommand):
                     self._failed(key, origin, 'parse', 'unreadable: %s' % exc)
                     continue
                 for name, entry in entries:
+                    if review and review.waits(name) and not late:
+                        self.later.append((path, key))
+                        continue
+                    if late and not review.waits(name):
+                        continue
                     self.counts['entries'] += 1
-                    pattern = osc.excluded(name)
+                    pattern = osc.excluded(name) or (review and review.excluded(name))
                     if pattern:
                         self.counts['excluded'] += 1
                         self.stdout.write('%s: skip: excluded (%s)' % (name, pattern))
                         if report:
                             report.write(json.dumps({'entry': name, 'excluded': pattern, 'counts': {}}) + '\n')
                         continue
-                    try:
-                        plan = osc.parse_entry(name, entry, origin=origin, tns=tns)
-                        positions.supplement(plan, supplements)
-                    except Exception as exc:  # noqa: BLE001 - a malformed entry must not stop the run
-                        self._failed(key, origin, 'parse', repr(exc))
-                        continue
-                    line = self._one(plan, writer, opts, key, origin)
-                    if report:
-                        report.write(json.dumps(line, default=str) + '\n')
+                    parts = [(name, entry, review.record(name) if review else None)]
+                    if review:
+                        parts += review.added(name)
+                        self.counts['entries'] += len(parts) - 1
+                    for part, data, record in parts:
+                        try:
+                            plan = osc.parse_entry(part, data, origin=origin, tns=tns, review=record)
+                            positions.supplement(plan, supplements)
+                        except Exception as exc:  # noqa: BLE001 - a malformed entry must not stop the run
+                            self._failed(key, origin, 'parse', repr(exc))
+                            break
+                        line = self._one(plan, writer, opts, key, origin)
+                        if report:
+                            report.write(json.dumps(line, default=str) + '\n')
+                        if line.get('error'):  # keep the file's attempt marked as failed
+                            break
         finally:
             if report:
                 report.close()
@@ -281,6 +302,14 @@ class Command(BaseCommand):
                 hit = osc_fetch.lookup(index, failed_name)
                 self._attempt(failed_name, '%s/%s' % hit if hit else None, 'download', error)
         return out
+
+    def _ordered(self, sources, review):
+        """The files, then again those with entries that go to another entry's transient (#1173)."""
+        self.later = []
+        for path, key in self._files(sources):
+            yield path, key, False
+        for path, key in dict.fromkeys(self.later):
+            yield path, key, True
 
     @staticmethod
     def _files(sources):

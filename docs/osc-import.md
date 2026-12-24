@@ -627,6 +627,33 @@ for review. A held alias is skipped on load and may still have a legacy mapping.
 Verify all affected aliases after the load and before importing data. No existing
 photometry, filter links or camera records are merged by this operation.
 
+## Reviewed corrections file (#1173)
+
+`import_osc --review FILE` applies a reviewed JSON file to each entry before it is parsed.
+Without it nothing changes. Keep the file outside this repository, and use the same one for
+the instrument census (`catalog_instruments --census ... --review FILE`), the dry run, the
+import and retries. The run prints its SHA-256, which is also stored with every changed entry.
+
+The file can leave out an entry, correct a position, name, host, redshift or citation, join
+an entry to another object, keep two nearby objects separate, and change, drop or add single
+photometry points and spectra. It can also add an object that OSC merged into another entry.
+The format is described in `YSE_App/catalog_import/review.py`. An unknown key stops the run.
+
+- Every change states the OSC value it was reviewed against. If the entry differs, that entry
+  fails at the `parse` stage and nothing is written for it.
+- Submitted values stay with the row under `yse_review`, with the reason and reference, and
+  are included in downloads. Magnitudes published after a Milky Way extinction correction
+  are stored as observed, and the note gives the printed value and the amount added back.
+- An entry joined to another OSC entry is imported after it, in a second pass over its file.
+  If the other entry was not imported, it fails and can be retried.
+- A position marked `keep` is not replaced by the TNS check.
+
+In the plan above, set `export REVIEW=/path/to/review.json` with the other variables and add
+`--review $REVIEW` to every `catalog_instruments --census` and `import_osc` command, including
+`--retry-failed`. When the repositories run one at a time, an entry whose object is in a later
+repository fails the first time. Run `--retry-failed` with the same file after the last one.
+Do not pass `--positions` as well unless it holds names the review file lacks.
+
 ## Reviewed observations, December 2026
 
 Pass the same frozen TNS public objects ZIP via `--tns-filters "$TNS_FILE"` to
