@@ -328,20 +328,29 @@ def apply_plan(rows: Iterable[PlanRow], user, *, catalog: str = 'OSC') -> Dict[s
     return dict(counts)
 
 
-def census(entries: Iterable[Tuple[str, dict]]) -> Counter:
-    """``Counter{(kind, telescope, instrument): rows}`` over OSC entries (observations only, not model rows)."""
-    from . import osc
+def census(entries: Iterable[Tuple[str, dict]], reviewed=None) -> Counter:
+    """``Counter{(kind, telescope, instrument): rows}`` over OSC entries (observations only, not model rows).
+
+    ``reviewed`` is a ``review.Review``, so that the plan covers the cameras an import with it will use.
+    """
+    from . import osc, review
 
     counts: Counter = Counter()
-    for _, entry in entries:
+    for name, entry in entries:
+        added = 'yse_review_note' in entry
+        if reviewed and not added and reviewed.excluded(name):
+            continue
         from .provenance import Origins
         sources = [osc._parse_source(s) for s in entry.get('sources') or [] if isinstance(s, dict)]
+        record = reviewed.record(name) if reviewed and not added else None
+        if record:
+            entry = review.apply(name, entry, sources, record)
         dec = osc._best([osc._parse_quantity('dec', q) for q in entry.get('dec') or []
                          if isinstance(q, dict) and q.get('model') in (None, '')])
         origins = Origins(sources, osc.sexagesimal_to_degrees(dec['value'], dec['u_value'], False) if dec else None)
         for kind in ('photometry', 'spectra'):
             for row in entry.get(kind) or []:
                 if isinstance(row, dict) and row.get('model') in (None, ''):
-                    tel, inst = origins.resolve(row, kind)
+                    tel, inst = (row.get('yse_review') or {}).get('setup') or origins.resolve(row, kind)
                     counts[(kind, tel or '', inst or '')] += 1
     return counts

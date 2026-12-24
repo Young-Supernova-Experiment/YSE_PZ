@@ -138,6 +138,16 @@ def match_transient(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSE
     entry = CatalogEntry.objects.filter(catalog=plan['catalog'], entry_name=plan['entry_name']).select_related('transient').first()
     if entry is not None:
         return entry.transient, 'imported before'
+    same = plan.get('same_as')
+    if same:
+        # The reviewed identity comes before any other name the two entries share.
+        wanted = lookup_names([same['name'], osc.yse_name(same['name'])])
+        reviewed = (Transient.objects.filter(name__in=wanted).order_by('id').first()
+                    or Transient.objects.filter(alternatetransientnames__name__in=wanted).order_by('id').first())
+        if reviewed is not None:
+            return reviewed, 'reviewed identity %s' % same['name']
+        if same.get('wait'):
+            return None, ''
     names = lookup_names(candidate_names(plan))
     found = list(Transient.objects.filter(name__in=names).order_by('id')[:2]) if names else []
     if found:
@@ -148,7 +158,7 @@ def match_transient(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSE
         return alt.transient, 'alternate name %s' % alt.name
     t = plan['transient']
     from .positions import approximate, position_note
-    if approximate(plan.get('extra')):
+    if approximate(plan.get('extra')) or plan.get('separate'):
         return None, ''
     if t['ra'] is not None and t['dec'] is not None and match_radius > 0:
         best, best_sep = None, None
@@ -285,11 +295,13 @@ def preview_entry(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSEC,
         planner.skip_headers = list(old.photometry_sets.values_list('photometry_id', flat=True))
         planner.skip_spectra = list(old.spectra.values_list('spectrum_id', flat=True))
     t = plan['transient']
+    waiting = transient is None and (plan.get('same_as') or {}).get('wait')
     out = {'transient': transient, 'instruments': {}, 'photometry': {}, 'spectra': {}, 'host': None}
-    if transient is None and (t['ra'] is None or t['dec'] is None):
+    if transient is None and not waiting and (t['ra'] is None or t['dec'] is None):
         out['action'] = 'skip: no match and no position'
         return out
-    out['action'] = 'add data to %s (matched by %s)' % (transient.name, how) if transient else 'create %s' % t['name']
+    out['action'] = 'add data to %s (matched by %s)' % (transient.name, how) if transient else (
+        'add data to %s once it is imported' % t['name'] if waiting else 'create %s' % t['name'])
     try:
         planner.split_epochs(plan)
         for item in plan['photometry_sets']:
@@ -469,12 +481,17 @@ class Writer:
                                                      'tns_checked', 'tns_note')}
             delete_entry_data(old)
         created = transient is None
+        if created and (plan.get('same_as') or {}).get('wait'):
+            raise EntryNotImported('%s belongs to %s, which is not imported yet' % (
+                plan['entry_name'], plan['same_as']['name']))
         if created:
             transient = self._create_transient(plan)
             t = transient
+            kept = ((plan['extra'] or {}).get('yse_position') or {}).get('keep')
             carried = {
                 'created_transient': True,
-                'import_values': {'name': t.name, 'ra': t.ra, 'dec': t.dec, 'best_spec_class_id': t.best_spec_class_id,
+                # The TNS check replaces a position only while it equals the imported one.
+                'import_values': {'name': t.name, 'ra': None if kept else t.ra, 'dec': None if kept else t.dec, 'best_spec_class_id': t.best_spec_class_id,
                                   'iau_names': plan['transient'].get('iau_names') or [],
                                   'disc_year': t.disc_date.year if t.disc_date else None},
                 'tns_status': CatalogEntry.TNS_PENDING if self.tns_check else CatalogEntry.TNS_SKIPPED,

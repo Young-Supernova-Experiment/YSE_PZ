@@ -791,8 +791,11 @@ def _observation_sources(name, entry, sources, warnings):
     return result
 
 
-def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=None) -> dict:
-    """The import plan for one OSC entry. Pure Python: safe to run without a database."""
+def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=None, review=None) -> dict:
+    """The import plan for one OSC entry. Pure Python: safe to run without a database.
+
+    ``review`` is the entry's record from a reviewed corrections file (``review.Review.record``).
+    """
     warnings: List[str] = []
     sources = _entry_sources(name, entry.get('sources') or [], warnings)
     if name == 'SN2013dy':
@@ -807,6 +810,11 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
                 dict(row, source=','.join(a for a in source_aliases(row['source']) if a not in excluded))
                 if isinstance(row, dict) and 'source' in row else row for row in rows]
     entry = _observation_sources(name, entry, sources, warnings)
+    from . import review as reviewing
+    original_name = name
+    if review:
+        entry = reviewing.apply(name, entry, sources, review)
+        name = review.get('rename', name)
     known_aliases = {s['alias'] for s in sources}
 
     # Model data are not imported yet: rows citing a model are only counted.
@@ -863,7 +871,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         if point is None:
             continue
         info = point['info']
-        tel, inst = origins.resolve(raw, 'photometry', info, warnings)
+        tel, inst = reviewing.setup(point, origins.resolve(raw, 'photometry', info, warnings))
         if not tel and not inst and (info['telescope'] or info['instrument']):
             warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
         reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery)
@@ -892,6 +900,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
 
     from . import reductions
     candidates = reductions.mark(phot_sets.values(), sources, name)
+    reviewing.roles(phot_sets.values())
     if sum(omitted.values()):
         warnings.append('Latest Supernovae maxima excluded: %d photometry rows, %d peak quantities' %
                         (omitted['photometry'], omitted['peaks']))
@@ -911,8 +920,8 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         elif isinstance(raw, dict):
             spectrum = _parse_spectrum(raw, index, fallback_mjd, warnings, name=name, references=origins.references)
             if spectrum is not None:
-                spectrum['telescope'], spectrum['instrument'] = origins.resolve(
-                    raw, 'spectra', spectrum['info'], warnings)
+                spectrum['telescope'], spectrum['instrument'] = reviewing.setup(
+                    spectrum, origins.resolve(raw, 'spectra', spectrum['info'], warnings))
                 if (name == 'ESSENCEm038' and spectrum['info']['filename'] == 'm038_20051006.283_fors1.flm'
                         and spectrum['mjd'] == 53649.283 and len(spectrum['pixels']) == 1742):
                     # The second OSC entry reproduces this array with only day precision.
@@ -934,7 +943,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
     if missing:
         warnings.append('data cite source aliases not in the source list: %s' % ', '.join(missing))
 
-    return {
+    plan = {
         'catalog': CATALOG,
         'entry_name': name,
         'schema': to_text(entry.get('schema'), 512),
@@ -948,6 +957,9 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=Non
         'extra': extra or None,
         'warnings': warnings,
     }
+    if review:
+        reviewing.finish(plan, original_name, review)
+    return plan
 
 
 # ---- dry-run report --------------------------------------------------------------------------
