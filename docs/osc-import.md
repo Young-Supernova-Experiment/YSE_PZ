@@ -648,6 +648,12 @@ The format is described in `YSE_App/catalog_import/review.py`. An unknown key st
   If the other entry was not imported, it fails and can be retried.
 - A position marked `keep` is not replaced by the TNS check.
 
+In the plan above, set `export REVIEW=/path/to/review.json` with the other variables and add
+`--review $REVIEW` to every `catalog_instruments --census` and `import_osc` command, including
+`--retry-failed`. When the repositories run one at a time, an entry whose object is in a later
+repository fails the first time. Run `--retry-failed` with the same file after the last one.
+Do not pass `--positions` as well unless it holds names the review file lacks.
+
 ## Reviewed observations, December 2026
 
 Pass the same frozen TNS public objects ZIP via `--tns-filters "$TNS_FILE"` to
