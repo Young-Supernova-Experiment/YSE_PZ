@@ -8,6 +8,7 @@ import os
 import tempfile
 from collections import Counter
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase
@@ -217,6 +218,17 @@ class ReviewCommandTests(TestCase):
         self.assertTrue(Transient.objects.filter(name='2099xx').exists())
         self.assertEqual(Transient.objects.filter(name__startswith='2099').count(), 2)
         self.assertFalse(CatalogImportAttempt.objects.filter(status='failed').exists())
+
+    def test_failed_entry_stays_failed_when_it_has_a_split_object(self):
+        def fail(writer, plan, *args, **kwargs):
+            raise RuntimeError('no write for %s' % plan['entry_name'])
+
+        with patch.object(Writer, 'apply_entry', autospec=True, side_effect=fail) as apply:
+            call_command('import_osc', os.path.join(self.data, NAME + '.json'), '--review', self.file, '--apply',
+                         '--user', self.user.username, '--no-tns', '--database', guard.database_name(),
+                         stdout=StringIO(), stderr=StringIO())
+        self.assertEqual(apply.call_count, 1)
+        self.assertEqual(CatalogImportAttempt.objects.get(entry_key=NAME).status, 'failed')
 
     def test_dry_run_names_the_transient_it_waits_for(self):
         out = StringIO()

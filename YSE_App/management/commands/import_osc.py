@@ -163,6 +163,8 @@ class Command(BaseCommand):
                         line = self._one(plan, writer, opts, key, origin)
                         if report:
                             report.write(json.dumps(line, default=str) + '\n')
+                        if line.get('error'):  # keep the file's attempt marked as failed
+                            break
         finally:
             if report:
                 report.close()

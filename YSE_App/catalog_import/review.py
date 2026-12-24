@@ -126,7 +126,8 @@ class Review:
         self.split = {}
         for name, item in (data.get('added') or {}).items():
             _known(item, ('from', 'entry'), name)
-            _require(item.get('from') in self.entries and isinstance(item.get('entry'), dict),
+            _require('exclude' not in self.entries.get(item.get('from'), {'exclude': 1})
+                     and isinstance(item.get('entry'), dict),
                      '%s: an added entry needs its data and a reviewed entry it comes from', name)
             self.split.setdefault(item['from'], []).append((name, item['entry']))
         self.digest = digest
