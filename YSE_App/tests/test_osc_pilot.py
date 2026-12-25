@@ -55,7 +55,7 @@ class PilotTests(SimpleTestCase):
             '2016AJ....151...33G', '2017arXiv171102671A', '2012ApJ...745...70P',
             '2012ApJ...760L..33B', '2016MNRAS.459.1039T'), 1)], 'photometry': []}
         cases = [
-            ('LCO-1m', '', 52700, 'V', '1', 'Swope', 'Unknown'),
+            ('LCO-1m', '', 52700, 'V', '1', 'Swope', 'CCD Camera'),
             ('LCO-1m', '', 57300, 'V', '2', 'LCOGT 1m', 'Unknown'),
             ('LCO 1 m', '', 57300, 'V', '1', '', ''),
             ('LCO 1.0m', '', 52700, 'V', '1,2', '', ''),
@@ -149,3 +149,179 @@ class PilotTests(SimpleTestCase):
     def test_only_limits(self):
         rows = [dict(entry='Example', counts={'photometry_by_kind': {'limit': 2}}, preview={'action':'create'})]
         self.assertEqual(dict(report.pilot_candidates(rows))['only limits'], 'Example')
+
+    def test_sdss_exact_release_pairs(self):
+        from YSE_App.catalog_import.reductions import SAKO, SDSS_EARLIER
+        for earlier in SDSS_EARLIER:
+            data = {'sources': [{'alias': '1', 'bibcode': earlier}, {'alias': '2', 'bibcode': SAKO}],
+                    'photometry': [dict(time=mjd, telescope='SDSS', magnitude=21, system='SDSS',
+                                        band=b, upperlimit=limit, source=source)
+                                   for mjd, b, limit, source in [(55000, 'g', False, '1'),
+                                                                (55000, 'g', True, '2'),
+                                                                (55001, 'r', False, '1'),
+                                                                (55001.001, 'r', False, '2'),
+                                                                (55002, 'R', False, '1'),
+                                                                (55002, 'r', False, '2')]]}
+            def roles():
+                return [phot.reduction(p['info']['extra']) for g in osc.parse_entry('Example', data)['photometry_sets']
+                        for p in g['points']]
+            self.assertEqual(roles(), ['alternate', None, None, 'preferred', None, None])
+            data['photometry'].append(data['photometry'][0].copy())
+            self.assertEqual(roles(), ['alternate', None, None, 'preferred', None, None])
+            data['photometry'][-1]['magnitude'] = 21.1
+            self.assertEqual(roles(), [None] * 7)
+
+    def test_fiber_requires_matching_spectrum(self):
+        filename = 'GM13_0123_53111_022.dat'
+        header = dict(PLATEID=123, MJD=53111, FIBERID=22, RA=11, DEC=22, PLUG_RA=12, PLUG_DEC=23)
+        row = positions.fiber_position(filename, header, 'synthetic')
+        self.assertEqual((row['ra'], row['dec']), (12, 23))
+        self.assertIsNone(positions.fiber_position(filename, dict(header, FIBERID=23), 'synthetic'))
+        self.assertIsNone(positions.fiber_position(filename, dict(header, PLUG_RA=400), 'synthetic'))
+        plan = dict(entry_name='Example', transient=dict(ra=None, dec=None))
+        with self.assertRaises(ValueError):
+            positions.supplement(plan, {'Example': row})
+        plan['spectra'] = [{'info': {'filename': filename}}]
+        positions.supplement(plan, {'Example': row})
+        self.assertTrue(positions.approximate(plan['extra']))
+        self.assertIn('fiber', row['note'])
+
+
+class ReviewDecisionsTests(SimpleTestCase):
+    def test_filename_and_missing_pixels(self):
+        import math
+        data = [[4000, 'bad', 'bad'], ['-', 1, 1], [4100, 5, 1]]
+        plan = osc.parse_entry('Synthetic', {'spectra': [
+            dict(filename=f, data=data) for f in ('sn02fa.blue.29oct02.fits', 'sn1990E-19900319-01-mmt.fits',
+                                                  'sn.31feb02.fits', 'sn.28jan.fits')]})
+        self.assertEqual([s['mjd'] for s in plan['spectra']], [52576, 47969])
+        first = plan['spectra'][0]
+        self.assertEqual(first['info']['extra']['yse_date_source'], 'filename')
+        self.assertEqual(len(first['pixels']), 2)
+        self.assertTrue(all(math.isnan(v) for v in first['pixels'][0][1:]))
+        data = {'spectra': [dict(time=55555, filename='x.29oct02.fits', data=data)]}
+        self.assertEqual(osc.parse_entry('Synthetic', data)['spectra'][0]['mjd'], 55555)
+
+    def test_filter_and_duplicate_scope(self):
+        tns = tns_public.PublicObjects([dict(name='2019abc', discoverydate='2019-11-04', discoverymag='19.56',
+                                             filter='orange')])
+        base = dict(source='1', time=58791.5, magnitude=19.6)
+        entry = {'sources': [dict(alias='1', name='Transient Name Server')],
+                 'photometry': [base, base, dict(base, upperlimit=True), dict(base, time=58792.5),
+                                dict(base, telescope='Swift', band='w1'), dict(base, telescope='kait4', band='CLEAR')]}
+        plan = osc.parse_entry('AT2019abc', entry, tns=tns)
+        points = [p for g in plan['photometry_sets'] for p in g['points']]
+        self.assertEqual([p['band'] for p in points], ['orange', 'Unknown', 'Unknown', 'W1', 'clear'])
+        self.assertEqual(points[3]['info']['band'], 'w1')
+        self.assertTrue(points[1]['info']['upperlimit'])
+
+    def test_equipment_scope(self):
+        data = {'sources': [dict(alias='1', bibcode='2016AJ....151...33G')],
+                'photometry': [dict(source='1', telescope=t, time=55000, magnitude=17)
+                               for t in ('LCO-2.5m', 'CTIO-0.9m', 'PTF48', 'iPTF', 'LCOGT 1m at Site')],
+                'spectra': [dict(time=54515, telescope='Clay_Mag_2', instrument='MagE', data=[[4000, 1]])]}
+        plan = osc.parse_entry('Synthetic', data)
+        self.assertEqual([(g['telescope'], g['instrument']) for g in plan['photometry_sets']],
+                         [('du Pont', 'CCD Camera'), ('CTIO-0.9m', 'Unknown'), ('P48', 'CFH12k'),
+                          ('LCOGT 1m', 'Unknown')])
+        self.assertEqual(plan['spectra'][0]['telescope'], 'Magellan-Clay')
+        self.assertTrue(osc.excluded('ESSENCEc005'))
+        self.assertTrue(osc.excluded('2MASSJ02051081-0447150'))
+        self.assertFalse(osc.excluded('ESSENCEm038'))
+
+    def test_gaia_and_swift(self):
+        data = {'sources': [dict(alias='1', name='Gaia Photometric Science Alerts'),
+                            dict(alias='2', name='Transient Name Server')],
+                'photometry': [dict(time=57500+i*0.001, source=str(i), magnitude=17, telescope=t,
+                                    instrument=c, band=b) for t, c, b in [('Gaia', 'Astrometric', 'G'),
+                                                                         ('Swift', 'UVOT', 'U')] for i in (1, 2)]}
+        groups = osc.parse_entry('Synthetic', data)['photometry_sets']
+        self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in groups],
+                         ['preferred', 'alternate', None, None])
+
+    def test_catalog_citations_are_metadata_only(self):
+        entry = dict(sources=[dict(alias='4', bibcode='2017ApJ...835...64G'), dict(alias='9', name='Survey')],
+                     alias=[dict(value='Example', source='4')],
+                     photometry=[dict(time=55000, magnitude=19, source='4,9')],
+                     spectra=[dict(time=55000, data=[[4000, 1]], source='9,4')])
+        plan = osc.parse_entry('Example', entry)
+        self.assertEqual(plan['quantities'][0]['source_aliases'], ('4',))
+        self.assertEqual(plan['photometry_sets'][0]['source_aliases'], ('9',))
+        self.assertEqual(plan['spectra'][0]['source_aliases'], ('9',))
+        self.assertEqual(entry['photometry'][0]['source'], '4,9')
+        entry['spectra'] = [dict(time=55000, source='4')]
+        self.assertFalse(osc.parse_entry('Example', entry)['spectra'])
+        entry['photometry'][0]['source'] = '4'
+        with self.assertRaisesRegex(ValueError, 'OSC-only'):
+            osc.parse_entry('PTF12dam', entry)
+
+    def test_confirmed_comet(self):
+        self.assertTrue(osc.excluded('ASASSN-18xc'))
+        self.assertTrue(osc.excluded('AT2018hdf'))
+        self.assertFalse(osc.excluded('ASASSN-18xd'))
+
+    def test_rochester_maxima_do_not_become_observations_or_peaks(self):
+        tns = tns_public.PublicObjects([dict(name='2019xyz', discoverydate='2019-11-04', discoverymag='19.56',
+                                             filter='g')])
+        peak = dict(time=58791.5, magnitude=19.6, source='1,2', u_time='MJD')
+        entry = {'sources': [dict(alias='1', name='Transient Name Server'), dict(alias='2', name='Latest Supernovae')],
+                 'discoverdate': [dict(value='2019/11/04', source='1,2')],
+                 'maxvisualabsmag': [dict(value='-19', source='1,2', derived=True)],
+                 'maxdate': [dict(value='2019/11/04', source='2')],
+                 'maxabsmag': [dict(value='-18', source='1')],
+                 'photometry': [peak, dict(peak, time=58790.5), dict(peak, source='1'),
+                                dict(peak, upperlimit=True), dict(peak, band='R')]}
+        plan = osc.parse_entry('AT2019xyz', entry, tns=tns)
+        points = [p for g in plan['photometry_sets'] for p in g['points']]
+        self.assertEqual([p['band'] for p in points], ['g', 'Unknown', 'R'])
+        self.assertTrue(points[1]['info']['upperlimit'])
+        self.assertEqual({q['key'] for q in plan['quantities']}, {'discoverdate', 'maxabsmag'})
+        self.assertEqual(plan['transient']['abs_mag_peak'], -18)
+        self.assertIsNone(plan['transient']['abs_mag_peak_date'])
+        self.assertTrue(plan['transient']['disc_date'])
+
+    def test_rochester_maximum_cannot_supply_a_spectrum_date(self):
+        entry = {'sources': [dict(alias='7', name='Latest Supernovae')],
+                 'maxdate': [dict(value='2019/04/03', source='7')],
+                 'spectra': [dict(data=[[4000, 1]])]}
+        plan = osc.parse_entry('Synthetic', entry)
+        self.assertFalse(plan['spectra'])
+        self.assertTrue(any('no time and no discovery/peak date' in w for w in plan['warnings']))
+
+    def test_reviewed_series_preserves_unpaired_data_and_sources(self):
+        entry = {'sources': [dict(alias=str(j), bibcode=b) for j, b in enumerate(
+            ['2012MNRAS.425.1789S', '2019MNRAS.490.3882S', '2015MNRAS.452.4307P', '2018arXiv180505810L'], 1)],
+                 'photometry': [dict(time=56500, magnitude=16, telescope='KAIT4', source='1,2', band='V'),
+                                dict(time=56505, magnitude=17, instrument='KAIT', source='3', band='V'),
+                                dict(time=56507, magnitude=18, instrument='KAIT', source='3', band='V', upperlimit=True),
+                                dict(time=56960, magnitude=16, telescope='LCO', source='4', band='V')]}
+        a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
+        self.assertEqual(a['source_aliases'], ('2',))
+        self.assertEqual(a['points'][0]['source_aliases'], ('2',))
+        self.assertEqual(len(osc.parse_entry('SN2013dy', entry)['sources']), 3)
+        self.assertEqual(len(osc.parse_entry('Other', entry)['sources']), 4)
+        self.assertEqual(a['preferred_reference'], '2019MNRAS.490.3882S')
+        self.assertIsNone(phot.reduction(b['points'][0]['info']['extra']))
+        self.assertIsNone(phot.reduction(b['points'][1]['info']['extra']))
+        self.assertEqual((c['telescope'], c['instrument']), ('LCOGT 1m', 'CCD Camera'))
+
+        entry['photometry'][1]['time'] = 56500.01
+        entry['photometry'][1]['magnitude'] = 16.04
+        a, b, c = osc.parse_entry('SN2013dy', entry)['photometry_sets']
+        self.assertEqual([phot.reduction(g['points'][0]['info']['extra']) for g in (a, b)],
+                         ['preferred', 'alternate'])
+        self.assertEqual(a['points'][0]['info']['extra']['yse_reduction']['preferred_reference'],
+                         '2019MNRAS.490.3882S')
+
+    def test_archive_midpoint(self):
+        from unittest.mock import patch
+        row = dict(entry='Example', first_start_mjd=53000.99, last_start_mjd=53001.01, last_seconds=600)
+        raw = dict(source='1', filename='example.dat', data=[[4100, 1]])
+        entry = dict(sources=[dict(alias='1', bibcode='2009A&A...507...85B')], spectra=[raw])
+        with patch('YSE_App.catalog_import.reviewed._snls_log', return_value={'example.dat': row}):
+            spec = osc.parse_entry('Example', entry)['spectra'][0]
+            self.assertAlmostEqual(spec['mjd'], 53001 + 300/86400)
+            self.assertFalse(spec['info']['time_missing'])
+            self.assertFalse(osc.parse_entry('Other', entry)['spectra'])
+            raw['time'] = 53002
+            self.assertEqual(osc.parse_entry('Example', entry)['spectra'][0]['mjd'], 53002)

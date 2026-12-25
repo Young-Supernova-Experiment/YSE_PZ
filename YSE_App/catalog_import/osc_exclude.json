@@ -1,7 +1,10 @@
 {
-  "_comment": "OSC entries the import skips (never created, never matched), by entry name: case-insensitive regular expressions searched in the name. Test and placeholder entries, not real transients. Ryan, 2026-11-26.",
+  "_comment": "OSC entries the import skips (never created, never matched), by entry name: case-insensitive regular expressions searched in the name. Includes a duplicate WISeREP spectrum retained under ESSENCEm038. ASASSN-18xc is comet C/2017 T2. Ryan, 2026-11-26. Reviewed ESSENCE active nuclei and model/test placeholders, 2026-12-15.",
   "entry_names": [
     "^test",
-    "^mbr[0-9]+\\.[0-9]+\\.[0-9]+$"
+    "^(ASASSN-18xc|AT2018hdf|2018hdf)$",
+    "^2MASSJ02051081-0447150$",
+    "^mbr[0-9]+\\.[0-9]+\\.[0-9]+$",
+    "^(ESSENCEc005|ESSENCEc025|ESSENCEc028|ESSENCEd029|ESSENCEd034|ESSENCEd062|ESSENCEd120|ESSENCEd124|ESSENCEe018|ESSENCEe118|ESSENCEe504|ESSENCEf017|ESSENCEm035|ESSENCEm095|ESSENCEm111|ESSENCEm166|ESSENCEn260|ESSENCEn261|ESSENCEn284|ESSENCEn295|IIP_Jerkstrand|IIb_Jerkstrand|Ia_Jerkstrand|PISN_Jerkstrand|nikola_test)$"
   ]
 }

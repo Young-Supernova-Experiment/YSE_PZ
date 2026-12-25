@@ -21,6 +21,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from YSE_App.catalog_import import guard, instruments, osc, osc_fetch
+from YSE_App.catalog_import.review import Review
 
 
 class Command(BaseCommand):
@@ -28,6 +29,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--census', nargs='+', default=[], metavar='PATH', help='OSC entry files or directories.')
+        parser.add_argument('--review', help='The reviewed corrections file the import will use.')
         parser.add_argument('--load', action='store_true',
                             help='Create the planned telescopes, instruments and alias rows (dry run unless --apply).')
         parser.add_argument('--mapping', default=instruments.MAPPING_PATH, help='The rules file.')
@@ -47,14 +49,22 @@ class Command(BaseCommand):
             if user is None:
                 raise CommandError('--apply needs --user <existing username>.')
 
+        try:
+            review = Review.load(opts['review']) if opts['review'] else None
+        except (OSError, ValueError) as exc:
+            raise CommandError('--review: %s' % exc)
+
         def entries():
             for path in osc_fetch.entry_files(opts['census']):
                 try:
-                    yield from osc.load_entries(path)
+                    for name, entry in osc.load_entries(path):
+                        yield name, entry
+                        if review:
+                            yield from ((new, data) for new, data, _ in review.added(name))
                 except (OSError, ValueError) as exc:
                     self.stderr.write('%s: unreadable: %s' % (path, exc))
 
-        rows = instruments.plan(instruments.census(entries()), instruments.Rules.load(opts['mapping']))
+        rows = instruments.plan(instruments.census(entries(), review), instruments.Rules.load(opts['mapping']))
         for row in rows[:opts['top'] or None]:
             self.stdout.write(instruments.describe(row))
         totals = Counter()

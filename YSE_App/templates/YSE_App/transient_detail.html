@@ -73,6 +73,9 @@
 
 <!-- Main content -->
 {% block content %}
+    {% if transient.osc_position_note %}
+        <div class="alert alert-warning" role="note">{{ transient.osc_position_note }}</div>
+    {% endif %}
 
     <div class="row">
         <div class="col-12">

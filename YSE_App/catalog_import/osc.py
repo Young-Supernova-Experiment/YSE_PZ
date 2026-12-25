@@ -4,7 +4,7 @@ Open Supernova Catalog (OSC) entries -> an import plan, without Django or a data
 An OSC entry is one JSON file, ``{"SN2011fe": {...}}``, in the schema described at
 https://github.com/astrocatalogs/schema (and the key lists of the ``astrocats`` package).
 :func:`parse_entry` turns it into a plain dict (the "plan") that ``osc_writer`` applies to the
-database and that ``describe_plan`` summarises for a dry run. Everything in the entry ends up
+database and that ``describe_plan`` summarises for a dry run. Retained data end up
 somewhere in the plan: keys with no column of their own go into ``extra`` dicts.
 
 Conventions:
@@ -25,6 +25,7 @@ from __future__ import annotations
 import datetime
 import functools
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -513,40 +514,59 @@ def _parse_phot_point(raw: dict, warnings: List[str]) -> Optional[dict]:
 
 
 def _spectrum_pixels(raw: dict, warnings: List[str], label: str) -> List[Tuple[float, float, Optional[float]]]:
-    """``[(wavelength in Angstrom, flux, flux error or None), ...]``, non-finite pixels dropped."""
+    """``[(wavelength in Angstrom, flux, flux error or None), ...]``, invalid wavelengths dropped, missing flux stored as NaN."""
     rows = raw.get('data')
     if rows is None and raw.get('wavelengths') is not None:
         waves, fluxes = raw.get('wavelengths') or [], raw.get('fluxes') or []
         errors = raw.get('errors') or [None] * len(waves)
-        rows = list(zip(waves, fluxes, errors))
+        rows = [(w, fluxes[j] if j < len(fluxes) else None, errors[j] if j < len(errors) else None)
+                for j, w in enumerate(waves)]
     rows = rows or []
     unit = (to_text(raw.get('u_wavelengths')) or 'Angstrom').strip().lower()
     factor = WAVELENGTH_TO_ANGSTROM.get(unit)
     if factor is None:
         warnings.append('%s: wavelength unit %r kept as is' % (label, unit))
         factor = 1.0
-    pixels, dropped = [], 0
+    pixels, dropped, missing = [], 0, 0
     for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
+        if not isinstance(row, (list, tuple)) or not row:
             dropped += 1
             continue
-        w, f = to_float(row[0]), to_float(row[1])
+        w, f = to_float(row[0]), to_float(row[1]) if len(row) > 1 else None
         e = to_float(row[2]) if len(row) > 2 else None
-        if w is None or f is None:
+        if w is None:
             dropped += 1
             continue
+        if f is None:
+            missing += 1
+            f = math.nan
+        if len(row) > 2 and row[2] is not None and e is None:
+            e = math.nan
         pixels.append((w * factor, f, e))
+    if missing:
+        warnings.append('%s: %d non-numeric fluxes stored as NaN' % (label, missing))
     if dropped:
         warnings.append('%s: %d non-numeric pixels dropped' % (label, dropped))
     return pixels
 
 
-def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnings: List[str]) -> Optional[dict]:
+def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnings: List[str], *, name, references) -> Optional[dict]:
     label = 'spectrum %d (%s)' % (index, to_text(raw.get('filename')) or 'no filename')
     mjd, start, end, unit = _time_fields(raw)
     info: Dict[str, Any] = {'time_start': start, 'time_end': end, 'u_time': unit, 'time_missing': None}
     if mjd is not None and mjd < MIN_MJD:
         mjd = None
+    from .reviewed import filename_mjd, snls_epoch
+    recovered = filename_mjd(raw.get('filename')) if mjd is None else None
+    archive = None
+    if mjd is None and recovered is None:
+        papers = {references.get(a) for a in source_aliases(raw.get('source'))}
+        archive = snls_epoch(name, to_text(raw.get('filename')), papers)
+        if archive:
+            mjd = archive[0]
+    if recovered is not None:
+        mjd = recovered
+        warnings.append('%s: date from filename' % label)
     if mjd is None:
         if fallback_mjd is None:
             warnings.append('%s: no time and no discovery/peak date to stand in; skipped' % label)
@@ -576,6 +596,10 @@ def _parse_spectrum(raw: dict, index: int, fallback_mjd: Optional[float], warnin
         flags.append('HOST_CONTAMINATED')
     known = set(SPEC_INFO_FLOAT_FIELDS + SPEC_INFO_TEXT_FIELDS + SPEC_INFO_BOOL_FIELDS + SPEC_SPECIAL_FIELDS)
     extra = {k: v for k, v in raw.items() if k not in known}
+    if recovered is not None:
+        extra['yse_date_source'] = 'filename'
+    if archive:
+        extra.update(yse_date_source='ESO exposure midpoint', yse_eso=archive[1])
     info['extra'] = extra or None
     return {
         'mjd': mjd,
@@ -685,15 +709,113 @@ def _transient_fields(name: str, quantities: Dict[str, List[dict]], warnings: Li
     return out
 
 
-def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
-    """The import plan for one OSC entry. Pure Python: safe to run without a database."""
-    warnings: List[str] = []
+# Original OSC inputs, astrocatalogs/sne-internal at e5ea1d31ccd2337474e95441ebca2fd1efc77242.
+# Alias 2 there supplies the discovery dates (185, 393) or the visual light curves (1006, 1604).
+_HISTORICAL_CITATIONS = {
+    ('SN185A', '3'): ('2006Ap&SS.305..207W', '2011ApJ...741...96W'),
+    ('SN393A', '4'): ('2006Ap&SS.305..207W', '1966Sci...154..597Z'),
+    ('SN1006A', '4'): ('1996ApJ...459..438S', '2015AN....336..249R'),
+    ('SN1604A', '4'): ('1977hisu.book.....C', 'Discorso, nel quale si dimostra, che la nuova stella '
+                      "apparita l'Ottobre 1604 non e cometa, ne stella... creata di nuovo... ma una "
+                      'di quelle, che furono da principio nel cielo.'),
+}
+
+
+def _entry_sources(name, records, warnings):
     sources = []
-    for raw in entry.get('sources') or []:
-        if isinstance(raw, dict):
-            sources.append(_parse_source(raw))
-    references = {s['alias']: s['bibcode'] for s in sources}
-    known_aliases = set(references)
+    indexed = {}
+    for raw in records:
+        if not isinstance(raw, dict):
+            continue
+        source = _parse_source(raw)
+        alias = source['alias']
+        if not alias or alias not in indexed:
+            indexed[alias] = len(sources)
+            sources.append(source)
+            continue
+        i = indexed[alias]
+        previous = sources[i]
+        if previous == source:
+            continue
+        pair = _HISTORICAL_CITATIONS.get((name, alias))
+        ids = [s['bibcode'] or s['name'] for s in (previous, source)]
+        if not pair or set(ids) != set(pair):
+            raise ValueError('Conflicting OSC source alias %s for %s' % (alias, name))
+        sources[i] = (previous, source)[ids.index(pair[0])]
+        warnings.append('Resolved OSC source alias %s to %s from original catalog input' % (alias, pair[0]))
+    return sources
+
+
+def _observation_sources(name, entry, sources, warnings):
+    """Keep catalog metadata links but never credit the OSC compilation for data."""
+    catalog = {s['alias'] for s in sources if s['bibcode'] == '2017ApJ...835...64G'
+               or s['name'].lower() in ('osc', 'the open supernova catalog', 'open supernova catalog',
+                                        '2017apj...835...64g')}
+    if not catalog:
+        return entry
+    replacement = None
+    if name == 'PTF12dam':
+        # Exact multiset from sne-internal e5ea1d31/PTF12dam.json, source 1.
+        fields = 'time magnitude e_magnitude telescope band system upperlimit u_time'.split()
+        rows = sorted(tuple(str(r.get(k, '')) for k in fields) for r in entry.get('photometry') or []
+                      if isinstance(r, dict) and set(source_aliases(r.get('source'))) == catalog)
+        digest = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+        if digest == 'd3b6cf547e0e13bc58832f3728663b95f5e3caf8fd6b73d1d9bd32e22264c652':
+            for s in sources:
+                if s['bibcode'] in ('2017arXiv170801623D', '2018ApJ...860..100D'):
+                    replacement = s['alias']
+                    s.update(bibcode='2018ApJ...860..100D', name='2018ApJ...860..100D',
+                             reference='De Cia et al. (2018)', arxivid='1708.01623', refereed=True)
+                    break
+
+    def clean(row, kind):
+        if not isinstance(row, dict) or row.get('model') not in (None, ''):
+            return row
+        if kind == 'spectra' and not row.get('data'):
+            return row  # The pixel parser reports and skips empty spectra.
+        aliases = source_aliases(row.get('source'))
+        if catalog.isdisjoint(aliases):
+            return row
+        keep = [a for a in aliases if a not in catalog]
+        if not keep and replacement and kind == 'photometry' and set(aliases) == catalog:
+            keep = [replacement]
+        if not keep:
+            raise ValueError('Unresolved OSC-only %s citation for %s' % (kind, name))
+        return dict(row, source=','.join(keep))
+
+    result = entry.copy()
+    for kind in ('photometry', 'spectra'):
+        result[kind] = [clean(row, kind) for row in entry.get(kind) or []]
+    if replacement:
+        warnings.append('Restored 323 De Cia photometry links from the original submission')
+    return result
+
+
+def parse_entry(name: str, entry: dict, origin: Optional[str] = None, *, tns=None, review=None) -> dict:
+    """The import plan for one OSC entry. Pure Python: safe to run without a database.
+
+    ``review`` is the entry's record from a reviewed corrections file (``review.Review.record``).
+    """
+    warnings: List[str] = []
+    sources = _entry_sources(name, entry.get('sources') or [], warnings)
+    if name == 'SN2013dy':
+        # Exclude an unrelated citation everywhere, including spectra and quantities.
+        excluded = {s['alias'] for s in sources if s['bibcode'] == '2012MNRAS.425.1789S'}
+        sources = [s for s in sources if s['alias'] not in excluded]
+        entry = entry.copy()
+        for key, rows in entry.items():
+            if not isinstance(rows, list) or key in ('sources', 'models'):
+                continue
+            entry[key] = [
+                dict(row, source=','.join(a for a in source_aliases(row['source']) if a not in excluded))
+                if isinstance(row, dict) and 'source' in row else row for row in rows]
+    entry = _observation_sources(name, entry, sources, warnings)
+    from . import review as reviewing
+    original_name = name
+    if review:
+        entry = reviewing.apply(name, entry, sources, review)
+        name = review.get('rename', name)
+    known_aliases = {s['alias'] for s in sources}
 
     # Model data are not imported yet: rows citing a model are only counted.
     model_rows = Counter(fits=len([m for m in entry.get('models') or [] if isinstance(m, dict)]))
@@ -701,6 +823,15 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
     def is_model_row(raw) -> bool:
         return isinstance(raw, dict) and raw.get('model') not in (None, '')
 
+    # OSC's Rochester task copies a rounded maximum as an unbanded
+    # magnitude, often co-citing the discovery survey. Exclude it before
+    # choosing peak fields, spectrum fallback dates or discovery filters.
+    rochester = {s['alias'] for s in sources if s['name'] == 'Latest Supernovae'}
+
+    def from_rochester(row):
+        return isinstance(row, dict) and not rochester.isdisjoint(source_aliases(row.get('source')))
+
+    omitted = Counter()
     quantities: Dict[str, List[dict]] = OrderedDict()
     extra: Dict[str, Any] = {}
     for key, value in entry.items():
@@ -709,25 +840,55 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         if isinstance(value, list):
             kept = [item for item in value if not is_model_row(item)]
             model_rows['quantities'] += len(value) - len(kept)
+            if rochester and key.startswith('max'):
+                independent = [item for item in kept if not from_rochester(item)]
+                omitted['peaks'] += len(kept) - len(independent)
+                kept = independent
             if kept:
                 quantities[key] = [_parse_quantity(key, item) for item in kept]
         else:
             extra[key] = value
 
+    from . import reviewed
+    from .provenance import Origins
+    fields = _transient_fields(name, quantities, warnings)
+    origins = Origins(sources, fields["dec"])
     phot_sets: Dict[tuple, dict] = OrderedDict()
+    seen = set()
+    duplicates = 0
+    discovery = tns.name(name) if tns and re.fullmatch(r'(SN|AT)?[0-9]{4}[a-zA-Z]+', name) else None
     for raw in entry.get('photometry') or []:
         if not isinstance(raw, dict):
             continue
         if is_model_row(raw):
             model_rows['photometry'] += 1
             continue
+        if (rochester and from_rochester(raw) and 'magnitude' in raw
+                and raw.keys() <= {'source', 'time', 'u_time', 'magnitude'}):
+            omitted['photometry'] += 1
+            continue
         point = _parse_phot_point(raw, warnings)
         if point is None:
             continue
         info = point['info']
-        tel, inst = photometry_origin(raw, references, point['mjd'])
+        tel, inst = reviewing.setup(point, origins.resolve(raw, 'photometry', info, warnings))
         if not tel and not inst and (info['telescope'] or info['instrument']):
             warnings.append('unresolved telescope and camera: %s / %s' % (info['telescope'], info['instrument']))
+        reviewed.normalize(point, tel, inst, {origins.names.get(a) for a in point['source_aliases']}, discovery)
+        # Keep different filters, reductions, limits and facilities even at the same time.
+        if point['source_aliases'] and any(v is not None for v in (
+                point['mag'], info['flux'], info['fluxdensity'], info['countrate'])):
+            identity = (tel, inst, tuple(sorted(point['source_aliases'])), point['mjd'], point['band'],
+                        point['mag'], point['mag_sys'], info['bandset'], info['observatory'], info['survey'],
+                        bool(info['upperlimit']), bool(info['lowerlimit']), info['time_start'], info['time_end'],
+                        info['reducer'], info['flux'], info['fluxdensity'], info['countrate'], info['u_flux'],
+                        info['u_fluxdensity'], info['u_countrate'], info['frequency'], info['u_frequency'],
+                        info['energy_low'], info['energy_high'], info['u_energy'], info['wavelength'], info['u_wavelength'],
+                        tuple(info.get(k) for k in ('host', 'includeshost', 'synthetic', 'simulated', 'kcorrected')))
+            if identity in seen:
+                duplicates += 1
+                continue
+            seen.add(identity)
         key = (tel, inst, info['observatory'], info['survey'], point['source_aliases'])
         phot_set = phot_sets.get(key)
         if phot_set is None:
@@ -738,10 +899,15 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         phot_set['points'].append(point)
 
     from . import reductions
-    candidates = reductions.mark(phot_sets.values(), sources)
+    candidates = reductions.mark(phot_sets.values(), sources, name)
+    reviewing.roles(phot_sets.values())
+    if sum(omitted.values()):
+        warnings.append('Latest Supernovae maxima excluded: %d photometry rows, %d peak quantities' %
+                        (omitted['photometry'], omitted['peaks']))
+    if duplicates:
+        warnings.append('%d duplicate photometry rows consolidated' % duplicates)
     if candidates:
         warnings.append('possible repeated reductions: %d points' % candidates)
-    fields = _transient_fields(name, quantities, warnings)
     fallback_mjd = None
     for candidate in (fields['disc_date'], fields['abs_mag_peak_date']):
         if candidate is not None:
@@ -752,8 +918,17 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         if is_model_row(raw):
             model_rows['spectra'] += 1
         elif isinstance(raw, dict):
-            spectrum = _parse_spectrum(raw, index, fallback_mjd, warnings)
+            spectrum = _parse_spectrum(raw, index, fallback_mjd, warnings, name=name, references=origins.references)
             if spectrum is not None:
+                spectrum['telescope'], spectrum['instrument'] = reviewing.setup(
+                    spectrum, origins.resolve(raw, 'spectra', spectrum['info'], warnings))
+                if (name == 'ESSENCEm038' and spectrum['info']['filename'] == 'm038_20051006.283_fors1.flm'
+                        and spectrum['mjd'] == 53649.283 and len(spectrum['pixels']) == 1742):
+                    # The second OSC entry reproduces this array with only day precision.
+                    spectrum['info']['extra'] = dict(spectrum['info']['extra'] or {}, yse_duplicate={
+                        'entry': '2MASSJ02051081-0447150', 'source': 'WISeREP', 'bibcode': '2012PASP..124..668Y',
+                        'url': 'https://www.wiserep.org/object/4419', 'mjd': 53649,
+                        'filename': '2MASSJ02051081-0447150_2005-10-06_fors1_1.ascii'})
                 spectra.append(spectrum)
 
     cited = set()
@@ -768,7 +943,7 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
     if missing:
         warnings.append('data cite source aliases not in the source list: %s' % ', '.join(missing))
 
-    return {
+    plan = {
         'catalog': CATALOG,
         'entry_name': name,
         'schema': to_text(entry.get('schema'), 512),
@@ -782,6 +957,9 @@ def parse_entry(name: str, entry: dict, origin: Optional[str] = None) -> dict:
         'extra': extra or None,
         'warnings': warnings,
     }
+    if review:
+        reviewing.finish(plan, original_name, review)
+    return plan
 
 
 # ---- dry-run report --------------------------------------------------------------------------
