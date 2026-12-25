@@ -2,13 +2,15 @@
 
 The file is JSON: ``{"format": "yse.osc.review.v1", "entries": {OSC NAME: record},
 "added": {NEW NAME: {"from": OSC NAME, "entry": OSC-format entry}}}``. An added entry is an object that
-OSC merged into another one, imported right after the entry in ``from``. A record may hold:
+OSC merged into another one, imported right after the entry in ``from``. It may also be marked
+``separate``. A record may hold:
 
 * ``exclude``: why the entry is left out. No other key is allowed with it.
 * ``rename``: the entry's reviewed name, when the OSC name belongs to another object.
 * ``same_as``: ``{"name", "wait"}``. The data go to that transient. With ``wait`` it is another OSC
   entry, which must be imported first.
-* ``separate``: true when a transient at the same position is known to be another object.
+* ``separate``: true when a transient at the same position is known to be another object. The entry then
+  joins a transient only by that transient's own name, not by position or an alternate name.
 * ``position``: ``{"old", "ra", "dec", "reference", "note", "approximate", "keep"}`` in degrees. ``keep``
   stops the TNS check from replacing it.
 * ``counts``: the number of raw ``photometry`` and ``spectra`` rows reviewed.
@@ -125,11 +127,11 @@ class Review:
         self.entries = data.get('entries') or {}
         self.split = {}
         for name, item in (data.get('added') or {}).items():
-            _known(item, ('from', 'entry'), name)
+            _known(item, ('from', 'entry', 'separate'), name)
             _require('exclude' not in self.entries.get(item.get('from'), {'exclude': 1})
                      and isinstance(item.get('entry'), dict),
                      '%s: an added entry needs its data and a reviewed entry it comes from', name)
-            self.split.setdefault(item['from'], []).append((name, item['entry']))
+            self.split.setdefault(item['from'], []).append((name, item['entry'], bool(item.get('separate'))))
         self.digest = digest
         for name, record in self.entries.items():
             _check_record(name, record)
@@ -150,8 +152,9 @@ class Review:
 
     def added(self, name):
         """``[(name, entry, record)]`` of the objects split from this entry."""
-        return [(new, entry, {'digest': self.digest, 'notes': ['Split from the OSC entry %s.' % name]})
-                for new, entry in self.split.get(name, ())]
+        return [(new, entry, dict({'digest': self.digest, 'notes': ['Split from the OSC entry %s.' % name]},
+                                  **({'separate': True} if separate else {})))
+                for new, entry, separate in self.split.get(name, ())]
 
     def excluded(self, name):
         return (self.entries.get(name) or {}).get('exclude')

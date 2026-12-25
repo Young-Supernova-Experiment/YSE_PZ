@@ -153,7 +153,7 @@ def match_transient(plan: dict, match_radius: float = DEFAULT_MATCH_RADIUS_ARCSE
     if found:
         return found[0], 'name %s' % found[0].name
     alt = (AlternateTransientNames.objects.filter(name__in=names).select_related('transient').order_by('id').first()
-           if names else None)
+           if names and not plan.get('separate') else None)
     if alt is not None:
         return alt.transient, 'alternate name %s' % alt.name
     t = plan['transient']

@@ -16,7 +16,7 @@ from django.test import SimpleTestCase, TestCase
 from YSE_App.catalog_import import guard, instruments, osc
 from YSE_App.catalog_import.osc_writer import EntryNotImported, Writer, match_transient
 from YSE_App.catalog_import.review import FORMAT, Review
-from YSE_App.models import Transient
+from YSE_App.models import AlternateTransientNames, Transient
 from YSE_App.models.catalog_models import CatalogEntry, CatalogImportAttempt
 from YSE_App.tests.test_osc_import import ENTRY, NAME, _setup_world, entry
 
@@ -158,6 +158,24 @@ class ReviewWriterTests(TestCase):
         self.assertEqual(match_transient(osc.parse_entry('Other', copy.deepcopy(other)))[0], self.transient)
         plan = parse({'separate': True}, other, 'Other')
         self.assertIsNone(match_transient(plan)[0])
+
+    def test_separate_objects_are_not_matched_by_alternate_name(self):
+        AlternateTransientNames.objects.create(transient=self.transient, name='SURVEY99a', created_by=self.user,
+                                               modified_by=self.user)
+        far = entry(alias=[], ra=[{'value': '11:00:00', 'source': '1'}])
+        self.assertEqual(match_transient(osc.parse_entry('SURVEY99a', copy.deepcopy(far)))[0], self.transient)
+        self.assertIsNone(match_transient(parse({'separate': True}, copy.deepcopy(far), 'SURVEY99a'))[0])
+        # Its own name still finds it.
+        self.assertEqual(match_transient(parse({'separate': True}, entry()))[0], self.transient)
+
+    def test_added_objects_can_be_separate(self):
+        item = {'from': NAME, 'entry': entry(alias=[])}
+        for separate, expected in ((False, self.transient), (True, None)):
+            data = {'format': FORMAT, 'entries': {NAME: {'notes': ['Two objects.']}},
+                    'added': {'Other': dict(item, separate=separate)}}
+            (name, raw, record), = Review(data).added(NAME)
+            plan = osc.parse_entry(name, copy.deepcopy(raw), review=record)
+            self.assertEqual(match_transient(plan)[0], expected)
 
     def test_reviewed_identity_joins_the_named_transient(self):
         far = entry(alias=[], ra=[{'value': '11:00:00', 'source': '1'}])

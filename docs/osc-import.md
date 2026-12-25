@@ -647,6 +647,8 @@ The format is described in `YSE_App/catalog_import/review.py`. An unknown key st
 - An entry joined to another OSC entry is imported after it, in a second pass over its file.
   If the other entry was not imported, it fails and can be retried.
 - A position marked `keep` is not replaced by the TNS check.
+- An object marked `separate`, including one split from another entry, joins a transient only by
+  that transient's own name. A shared position or alternate name is not enough.
 
 In the plan above, set `export REVIEW=/path/to/review.json` with the other variables and add
 `--review $REVIEW` to every `catalog_instruments --census` and `import_osc` command, including
